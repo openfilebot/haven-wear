@@ -35,20 +35,14 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import haven.wear.funding.Deposit
+import haven.wear.funding.FundableGate
 import haven.wear.ui.HavenViewModel
 import haven.wear.ui.components.QrCode
 import haven.wear.ui.components.pretty
 import haven.wear.ui.theme.HavenColors
 import java.math.BigDecimal
 
-/** A collection whose gate this watch could fund: its token, on a chain the app can read. */
-data class FundableGate(
-    val key: String,
-    val title: String,
-    val detail: String,
-)
-
-/** Which token to send — one row per gated collection in the library. */
+/** Which token to send — one row per gate Arkiv knows on a readable chain. */
 @Composable
 fun FundPickerScreen(
     gates: List<FundableGate>,
@@ -104,14 +98,13 @@ fun FundPickerScreen(
  */
 @Composable
 fun FundScreen(
-    gateKey: String,
-    title: String,
+    fundable: FundableGate,
     vm: HavenViewModel = hiltViewModel(),
     onDone: () -> Unit,
 ) {
     val deposit by vm.deposit.collectAsStateWithLifecycle()
-    LaunchedEffect(gateKey) { vm.watchFunding(gateKey) }
-    androidx.compose.runtime.DisposableEffect(gateKey) {
+    LaunchedEffect(fundable.key) { vm.watchFunding(fundable) }
+    androidx.compose.runtime.DisposableEffect(fundable.key) {
         onDispose { vm.stopFunding() }
     }
 
@@ -144,7 +137,7 @@ fun FundScreen(
                 else -> {
                     QrCode(text = current.link, size = 96.dp, description = "Token funding QR code")
                     Spacer(Modifier.height(8.dp))
-                    Text(title, style = MaterialTheme.typography.titleSmall, color = HavenColors.Ink, textAlign = TextAlign.Center, maxLines = 2)
+                    Text(fundable.title, style = MaterialTheme.typography.titleSmall, color = HavenColors.Ink, textAlign = TextAlign.Center, maxLines = 2)
                     Text(
                         text = progress(current),
                         style = MaterialTheme.typography.bodySmall,

@@ -1,5 +1,6 @@
 package haven.wear.funding
 
+import haven.mobile.core.arkiv.ArkivClient
 import haven.mobile.core.collections.GateAccessChecker
 import haven.mobile.core.collections.Holding
 import haven.mobile.core.collections.gateKeyOrNull
@@ -10,6 +11,7 @@ import haven.mobile.core.domain.TokenStandard
 import haven.mobile.core.domain.havenChain
 import haven.wear.di.AppScope
 import haven.wear.library.LibraryRepository
+import haven.wear.library.shortAddress
 import haven.wear.wallet.WatchWallet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
 import java.math.BigInteger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -68,8 +71,17 @@ data class Deposit(
         }
 }
 
+/** A gate this watch could send tokens to: one row in the picker. */
+data class FundableGate(
+    val key: String,
+    val title: String,
+    val detail: String,
+    val gate: TokenGate,
+)
+
 @Singleton
 class FundingRepository @Inject constructor(
+    private val arkiv: ArkivClient,
     private val access: GateAccessChecker,
     private val wallet: WatchWallet,
     private val library: LibraryRepository,
@@ -79,6 +91,45 @@ class FundingRepository @Inject constructor(
     val deposit: StateFlow<Deposit?> = _deposit.asStateFlow()
 
     private var watching: Job? = null
+
+    /**
+     * Every gate Arkiv knows on a chain this watch can read — independent of what the address
+     * holds, so a DAO you have never joined still shows up. One entry per contract; when several
+     * gates share it, the strictest threshold wins so one send opens all of them. ERC-1155 is out:
+     * `balanceOf` needs a token id, so its balance can never be watched here.
+     */
+    suspend fun fundableGates(): List<FundableGate> {
+        val address = wallet.address.value ?: wallet.ensureCreated()
+        val chains = HavenChain.mainnets.toSet()
+        val discovered = arkiv.discoverGates(chains).getOrDefault(emptyList())
+        val own = arkiv.discoverUserCommunities(address).getOrDefault(emptyList()).map { it.gate }
+        val gates = (discovered + own)
+            .filter { it.tokenStandard != TokenStandard.ERC1155 }
+            .mapNotNull { gate -> gate.gateKeyOrNull()?.let { it to gate } }
+        if (gates.isEmpty()) return emptyList()
+
+        val holdings = access.holdings(address, gates.map { it.second }, chains)
+        return gates.groupBy({ it.first }, { it.second })
+            .mapNotNull { (key, group) ->
+                val gate = group.maxByOrNull { it.threshold } ?: return@mapNotNull null
+                val chain = gate.havenChain() ?: return@mapNotNull null
+                val holding = holdings[key]
+                val symbol = holding?.symbol
+                FundableGate(
+                    key = key,
+                    title = symbol ?: shortAddress(gate.tokenAddress),
+                    detail = listOfNotNull(
+                        chain.label,
+                        "hold ${BigDecimal.valueOf(gate.threshold).stripTrailingZeros().toPlainString()}" +
+                            (symbol?.let { " $it" } ?: ""),
+                        if (holding?.meets(gate.threshold) == true) "already held" else null,
+                    ).joinToString(" · "),
+                    gate = gate,
+                )
+            }
+            // What you don't hold yet first — that's what the picker is for.
+            .sortedBy { it.detail.endsWith("already held") }
+    }
 
     /** Watches [gateKey]'s contract on this watch's address until the threshold is met. */
     fun watchFor(gateKey: String, gate: TokenGate) {

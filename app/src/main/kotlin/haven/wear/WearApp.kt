@@ -90,6 +90,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
     val address by vm.address.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val fundableGates by vm.fundableGates.collectAsStateWithLifecycle()
+    val fundableLoading by vm.fundableLoading.collectAsStateWithLifecycle()
     val resume by resumeRequests.collectAsStateWithLifecycle()
     val showPlayer by vm.showPlayer.collectAsStateWithLifecycle()
 
@@ -108,7 +109,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     LaunchedEffect(Unit) { vm.finishSetup() }
                     FundPickerScreen(
                         gates = fundableGates,
-                        loading = library == null || refreshing,
+                        loading = fundableLoading,
                         onSelect = { key ->
                             navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
                             navController.navigate(Routes.fund(key))
@@ -298,20 +299,20 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     )
                 }
                 composable(Routes.FUND) {
+                    LaunchedEffect(Unit) { vm.refreshFundable() }
                     FundPickerScreen(
                         gates = fundableGates,
-                        loading = library == null || refreshing,
+                        loading = fundableLoading,
                         onSelect = { navController.navigate(Routes.fund(it)) },
                         onBack = { navController.popBackStack() },
                     )
                 }
                 composable(Routes.FUND_GATE) { entry ->
                     val key = entry.arguments?.getString("key")?.let(Uri::decode)
-                    val collection = library?.collections?.firstOrNull { it.key == key }
-                    if (key != null && collection != null) {
+                    val fundable = fundableGates.firstOrNull { it.key == key }
+                    if (fundable != null) {
                         FundScreen(
-                            gateKey = key,
-                            title = collection.title,
+                            fundable = fundable,
                             onDone = { navController.popBackStack(Routes.HOME, inclusive = false) },
                         )
                     }
