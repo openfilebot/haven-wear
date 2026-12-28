@@ -106,7 +106,10 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                         address = address,
                         onDone = {
                             vm.finishSetup()
+                            // Home underneath, then straight to picking which token to fund —
+                            // the QR there carries the contract, amount and address in one scan.
                             navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
+                            navController.navigate(Routes.FUND)
                         },
                     )
                 }
@@ -292,6 +295,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                 composable(Routes.FUND) {
                     FundPickerScreen(
                         gates = fundableGates,
+                        loading = library == null || refreshing,
                         onSelect = { navController.navigate(Routes.fund(it)) },
                         onBack = { navController.popBackStack() },
                     )
@@ -303,12 +307,12 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                         FundScreen(
                             gateKey = key,
                             title = collection.title,
-                            onDone = { navController.popBackStack() },
+                            onDone = { navController.popBackStack(Routes.HOME, inclusive = false) },
                         )
                     }
                 }
                 composable(Routes.ADDRESS) {
-                    AddressScreen(address = address, onDone = null)
+                    AddressScreen(address = address, onDone = { navController.popBackStack() })
                 }
                 composable(Routes.RECOVERY) {
                     RecoveryPhraseScreen(loadWords = vm::recoveryWords, onDone = { navController.popBackStack() })

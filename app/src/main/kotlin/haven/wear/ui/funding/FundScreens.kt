@@ -52,6 +52,7 @@ data class FundableGate(
 @Composable
 fun FundPickerScreen(
     gates: List<FundableGate>,
+    loading: Boolean,
     onSelect: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -67,10 +68,16 @@ fun FundPickerScreen(
                     Text("Add unlock tokens")
                 }
             }
-            if (gates.isEmpty()) {
+            if (gates.isEmpty() && loading) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (gates.isEmpty()) {
                 item {
                     Text(
-                        "No gated music yet.\nRefresh the library, then look again.",
+                        "No gated music yet.\nSettings → Check for new music, then look again.",
                         style = MaterialTheme.typography.bodySmall,
                         color = HavenColors.Muted,
                         textAlign = TextAlign.Center,
