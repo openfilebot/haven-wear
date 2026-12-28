@@ -113,8 +113,8 @@ fun FundScreen(
         timeText = {},
         edgeButton = { EdgeButton(onClick = onDone) { Text("Done") } },
     ) { padding ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(
-            modifier = Modifier.verticalScroll(scroll).padding(padding).padding(horizontal = 18.dp),
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(padding).padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -134,8 +134,8 @@ fun FundScreen(
                     )
                 }
                 else -> {
-                    QrCode(text = current.link, size = 96.dp, description = "Token funding QR code")
-                    Spacer(Modifier.height(8.dp))
+                    QrCode(text = current.link, size = 150.dp, description = "Token funding QR code")
+                    Spacer(Modifier.height(10.dp))
                     Text(fundable.title, style = MaterialTheme.typography.titleSmall, color = HavenColors.Ink, textAlign = TextAlign.Center, maxLines = 2)
                     Text(
                         text = progress(current),
@@ -153,7 +153,7 @@ fun FundScreen(
                     Text(current.owner, style = MaterialTheme.typography.bodySmall, color = HavenColors.Faint, textAlign = TextAlign.Center)
                 }
             }
-        } }
+        }
     }
 }
 
