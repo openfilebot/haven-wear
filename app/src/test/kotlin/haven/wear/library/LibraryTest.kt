@@ -94,12 +94,21 @@ class LibraryTest {
     }
 
     @Test
-    fun `threshold scales by decimals, collections count items`() {
-        assertEquals(BigInteger("5000000000000000000"), requiredUnits(5.0, 18))
-        assertEquals(BigInteger.valueOf(2), requiredUnits(2.0, null))
+    fun `threshold is already base units, collections count items`() {
+        // gate_threshold is stored in base units: no scaling by decimals, ever.
+        assertEquals(BigInteger.valueOf(5), requiredUnits(5.0))
+        assertEquals(BigInteger.valueOf(10_000_000), requiredUnits(10_000_000.0))
         assertTrue(Holding(BigInteger.valueOf(2), null, "NOUN").meets(1.0))
-        assertFalse(Holding(BigInteger("4999999999999999999"), 18, "HVN").meets(5.0))
+        assertFalse(Holding(BigInteger.valueOf(4), 18, "HVN").meets(5.0))
+        assertTrue(Holding(BigInteger.valueOf(5), 18, "HVN").meets(5.0))
         assertEquals(BigDecimal("2.5"), Holding(BigInteger("2500000000000000000"), 18, "HVN").wholeUnits.stripTrailingZeros())
+        // 10_000_000 base units at 6 decimals reads as 10 whole USDC.
+        assertEquals(
+            0,
+            Holding(BigInteger("3000000"), 6, "USDC")
+                .requiredWhole(10_000_000.0).stripTrailingZeros()
+                .compareTo(BigDecimal("10")),
+        )
     }
 
     @Test
