@@ -28,6 +28,7 @@ android {
         buildConfigField("String", "HAVEN_AOL_CANISTER_ID", prop("haven.aol.canisterId"))
         buildConfigField("String", "HAVEN_AOL_IC_HOST", prop("haven.aol.icHost", "https://ic0.app"))
         buildConfigField("String", "ARKIV_ENDPOINT_URL", prop("arkiv.endpointUrl"))
+        buildConfigField("String", "ARKIV_API_KEY", prop("arkiv.apiKey"))
         buildConfigField("String", "RPC_ETHEREUM", prop("evm.rpc.ethereum"))
         buildConfigField("String", "RPC_BASE", prop("evm.rpc.base"))
         buildConfigField("String", "RPC_ARBITRUM", prop("evm.rpc.arbitrum"))

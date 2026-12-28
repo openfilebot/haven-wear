@@ -111,7 +111,11 @@ class ArkivClientImpl @Inject constructor(
             .put("params", JSONArray().put(query).put(options))
             .toString()
             .toRequestBody("application/json".toMediaType())
-        httpClient.newCall(Request.Builder().url(config.endpointUrl).post(body).build()).execute().use { response ->
+        httpClient.newCall(
+            Request.Builder().url(config.endpointUrl).post(body)
+                .apply { if (config.apiKey.isNotBlank()) header("X-API-KEY", config.apiKey) }
+                .build(),
+        ).execute().use { response ->
             if (!response.isSuccessful) {
                 throw HavenError.NetworkError("Arkiv query failed (${response.code}).")
             }
@@ -358,8 +362,11 @@ class ArkivClientImpl @Inject constructor(
                 .put("params", JSONArray().put("0x" + block.toString(16)).put(false))
                 .toString()
                 .toRequestBody("application/json".toMediaType())
-            httpClient.newCall(Request.Builder().url(config.endpointUrl).post(body).build())
-                .execute().use { response ->
+            httpClient.newCall(
+                Request.Builder().url(config.endpointUrl).post(body)
+                    .apply { if (config.apiKey.isNotBlank()) header("X-API-KEY", config.apiKey) }
+                    .build(),
+            ).execute().use { response ->
                     if (!response.isSuccessful) return@runCatching null
                     val text = response.body?.string() ?: return@runCatching null
                     parseBlockTimestamp(JSONObject(text).optJSONObject("result"))

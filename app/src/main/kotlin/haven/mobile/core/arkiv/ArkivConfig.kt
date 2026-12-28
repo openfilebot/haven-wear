@@ -13,6 +13,8 @@ data class ArkivConfig(
     val timeoutMillis: Long = 30_000,
     /** Server page size. 20 matches the web dApp so paging behaviour stays comparable. */
     val pageSize: Int = 20,
+    /** Optional bearer-style key sent as `X-API-KEY` (rate-limit tier on hosted endpoints). */
+    val apiKey: String = "",
 ) {
     val isConfigured: Boolean get() = endpointUrl.isNotBlank()
 }

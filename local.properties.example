@@ -2,6 +2,7 @@
 # haven.aol.canisterId=3gzy3-kaaaa-aaaan-q6y6q-cai
 # haven.aol.icHost=https://ic0.app
 # arkiv.endpointUrl=https://rpc.rabdi.db-chain.testnet.arkiv.network
+# arkiv.apiKey=
 # evm.rpc.ethereum=
 # evm.rpc.base=
 # evm.rpc.arbitrum=
