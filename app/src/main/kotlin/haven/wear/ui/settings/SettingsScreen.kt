@@ -25,17 +25,19 @@ import haven.wear.ui.components.Glyphs
 import haven.wear.ui.theme.HavenColors
 
 /**
- * Three things, and only three: this watch's address, its recovery phrase, and a way to re-check
- * the library. No storage controls — the watch manages its own space.
+ * The watch's address, its recovery phrase, which networks to check, and a way to re-check the
+ * library. No storage controls — the watch manages its own space.
  */
 @Composable
 fun SettingsScreen(
     address: String?,
     refreshing: Boolean,
+    includeTestnets: Boolean,
     onAddress: () -> Unit,
     onRecovery: () -> Unit,
     onFund: () -> Unit,
     onRefresh: () -> Unit,
+    onToggleTestnets: () -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -67,6 +69,20 @@ fun SettingsScreen(
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                 ) { Text("Add unlock tokens") }
+            }
+            item {
+                Button(
+                    onClick = onToggleTestnets,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    secondaryLabel = {
+                        Text(
+                            if (includeTestnets) "On · Sepolia etc." else "Off · mainnets only",
+                            color = HavenColors.Muted,
+                        )
+                    },
+                ) { Text("Test networks") }
             }
             item {
                 Button(

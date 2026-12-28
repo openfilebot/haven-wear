@@ -13,6 +13,7 @@ import haven.mobile.core.domain.TokenGate
 import haven.mobile.core.domain.error.HavenError
 import haven.mobile.core.haven.aol.HavenAol
 import haven.wear.di.AppScope
+import haven.wear.settings.ChainSettings
 import haven.wear.wallet.WatchWallet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,7 @@ class LibraryRepository @Inject constructor(
     private val access: GateAccessChecker,
     private val wallet: WatchWallet,
     private val havenAol: HavenAol,
+    private val chainSettings: ChainSettings,
     @AppScope private val scope: CoroutineScope,
 ) {
     private val file = File(context.filesDir, "library.v1.json")
@@ -106,9 +108,10 @@ class LibraryRepository @Inject constructor(
     }
 
     private suspend fun build(address: String): Library? = coroutineScope {
-        // All chains, not just mainnets: this deployment's gates live on Sepolia, and
-        // holdings() only queries chains that actually have gates, so the extra entries cost nothing.
-        val chains = HavenChain.entries.toSet()
+        // holdings() only queries chains that actually have gates, so widening the set costs
+        // nothing beyond the discovery query. Testnets are opt-out (Settings) — a testnet
+        // deployment has all its gates on Sepolia.
+        val chains = checkedChains()
         val reached = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val discovered = arkiv.discoverGates(chains).onSuccess { reached.set(true) }.getOrDefault(emptyList())
@@ -145,6 +148,9 @@ class LibraryRepository @Inject constructor(
         val titles = holdings.mapNotNull { (key, holding) -> holding.symbol?.let { key to it } }.toMap()
         Library(tracks, titles, System.currentTimeMillis())
     }
+
+    private fun checkedChains(): Set<HavenChain> =
+        if (chainSettings.includeTestnets.value) HavenChain.entries.toSet() else HavenChain.mainnets.toSet()
 
     private suspend fun listAll(gate: TokenGate): List<MediaItem> {
         val out = ArrayList<MediaItem>()

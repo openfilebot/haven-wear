@@ -91,6 +91,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val fundableGates by vm.fundableGates.collectAsStateWithLifecycle()
     val fundableLoading by vm.fundableLoading.collectAsStateWithLifecycle()
+    val includeTestnets by vm.includeTestnets.collectAsStateWithLifecycle()
     val resume by resumeRequests.collectAsStateWithLifecycle()
     val showPlayer by vm.showPlayer.collectAsStateWithLifecycle()
 
@@ -292,10 +293,12 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     SettingsScreen(
                         address = address,
                         refreshing = refreshing,
+                        includeTestnets = includeTestnets,
                         onAddress = { navController.navigate(Routes.ADDRESS) },
                         onRecovery = { navController.navigate(Routes.RECOVERY) },
                         onFund = { navController.navigate(Routes.FUND) },
                         onRefresh = vm::refresh,
+                        onToggleTestnets = { vm.setIncludeTestnets(!includeTestnets) },
                     )
                 }
                 composable(Routes.FUND) {

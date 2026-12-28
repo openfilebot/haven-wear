@@ -12,6 +12,7 @@ import haven.mobile.core.domain.havenChain
 import haven.wear.di.AppScope
 import haven.wear.library.LibraryRepository
 import haven.wear.library.shortAddress
+import haven.wear.settings.ChainSettings
 import haven.wear.wallet.WatchWallet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +86,7 @@ class FundingRepository @Inject constructor(
     private val access: GateAccessChecker,
     private val wallet: WatchWallet,
     private val library: LibraryRepository,
+    private val chainSettings: ChainSettings,
     @AppScope private val scope: CoroutineScope,
 ) {
     private val _deposit = MutableStateFlow<Deposit?>(null)
@@ -100,9 +102,14 @@ class FundingRepository @Inject constructor(
      */
     suspend fun fundableGates(): List<FundableGate> {
         val address = wallet.address.value ?: wallet.ensureCreated()
-        // All chains, not just mainnets: this deployment's gates live on Sepolia. holdings()
-        // only queries chains that actually have gates, so the extra entries cost nothing.
-        val chains = HavenChain.entries.toSet()
+        // holdings() only queries chains that actually have gates, so widening the set costs
+        // nothing beyond the discovery query. Testnets are opt-out (Settings) — a testnet
+        // deployment has all its gates on Sepolia.
+        val chains = if (chainSettings.includeTestnets.value) {
+            HavenChain.entries.toSet()
+        } else {
+            HavenChain.mainnets.toSet()
+        }
         val discovered = arkiv.discoverGates(chains).getOrDefault(emptyList())
         val own = arkiv.discoverUserCommunities(address).getOrDefault(emptyList()).map { it.gate }
         val gates = (discovered + own)

@@ -18,6 +18,7 @@ import haven.wear.playback.NowPlaying
 import haven.wear.playback.PlayerConnection
 import haven.wear.playback.TrackFiles
 import haven.wear.playback.readId3Chapters
+import haven.wear.settings.ChainSettings
 import haven.wear.wallet.WatchWallet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,6 +43,7 @@ class HavenViewModel @Inject constructor(
     private val wallet: WatchWallet,
     private val artworkStore: ArtworkStore,
     private val trackFiles: TrackFiles,
+    private val chainSettings: ChainSettings,
 ) : ViewModel() {
 
     private val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
@@ -52,6 +54,7 @@ class HavenViewModel @Inject constructor(
     val nowPlaying: StateFlow<NowPlaying> = player.state
     val address: StateFlow<String?> = wallet.address
     val deposit: StateFlow<Deposit?> = fundingRepository.deposit
+    val includeTestnets: StateFlow<Boolean> = chainSettings.includeTestnets
 
     private val _fundableGates = MutableStateFlow<List<FundableGate>>(emptyList())
     val fundableGates: StateFlow<List<FundableGate>> = _fundableGates.asStateFlow()
@@ -104,6 +107,13 @@ class HavenViewModel @Inject constructor(
 
     fun refresh() {
         viewModelScope.launch { libraryRepository.refresh() }
+    }
+
+    /** Flips which chains gates are discovered on, then re-reads everything that depends on it. */
+    fun setIncludeTestnets(enabled: Boolean) {
+        chainSettings.setIncludeTestnets(enabled)
+        refresh()
+        refreshFundable()
     }
 
     /** Re-reads which gates Arkiv knows and what this address holds of each. */

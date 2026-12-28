@@ -1,6 +1,7 @@
 package haven.wear.library
 
 import android.content.Context
+import android.content.SharedPreferences
 import cloud.filecoin.foc.cache.PieceRef
 import haven.mobile.core.arkiv.ArkivClient
 import haven.mobile.core.arkiv.ArkivPage
@@ -19,6 +20,7 @@ import haven.mobile.core.domain.TokenGate
 import haven.mobile.core.domain.error.HavenError
 import haven.mobile.core.haven.aol.HavenAol
 import haven.mobile.core.wallet.WalletSession
+import haven.wear.settings.ChainSettings
 import haven.wear.wallet.WatchWallet
 import io.mockk.every
 import io.mockk.mockk
@@ -97,9 +99,19 @@ class LibraryRepositoryTest {
     }
 
     private fun repo(arkiv: ArkivClient): LibraryRepository {
-        val context = mockk<Context> { every { filesDir } returns dir }
+        val prefs = mockk<SharedPreferences>()
+        every { prefs.getBoolean("include_testnets", true) } returns true
+        val editor = mockk<SharedPreferences.Editor>()
+        every { editor.putBoolean(any(), any()) } returns editor
+        every { editor.apply() } returns Unit
+        every { prefs.edit() } returns editor
+        val context = mockk<Context> {
+            every { filesDir } returns dir
+            every { getSharedPreferences("app", Context.MODE_PRIVATE) } returns prefs
+        }
         val wallet = mockk<WatchWallet> { every { address } returns MutableStateFlow(me) }
-        return LibraryRepository(context, arkiv, checker, wallet, aol, CoroutineScope(Dispatchers.Unconfined))
+        val chains = ChainSettings(context)
+        return LibraryRepository(context, arkiv, checker, wallet, aol, chains, CoroutineScope(Dispatchers.Unconfined))
     }
 
     @Test
