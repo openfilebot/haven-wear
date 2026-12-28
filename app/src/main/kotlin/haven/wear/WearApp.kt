@@ -102,14 +102,19 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                 modifier = Modifier.background(Color.Black),
             ) {
                 composable(Routes.SETUP) {
-                    AddressScreen(
-                        address = address,
-                        onDone = {
-                            vm.finishSetup()
-                            // Home underneath, then straight to picking which token to fund —
-                            // the QR there carries the contract, amount and address in one scan.
+                    // First run asks which token to fund before anything else — the QR on the
+                    // funding screen carries contract, amount and address in one scan, so the
+                    // bare-address screen is only a Settings destination now.
+                    LaunchedEffect(Unit) { vm.finishSetup() }
+                    FundPickerScreen(
+                        gates = fundableGates,
+                        loading = library == null || refreshing,
+                        onSelect = { key ->
                             navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
-                            navController.navigate(Routes.FUND)
+                            navController.navigate(Routes.fund(key))
+                        },
+                        onBack = {
+                            navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
                         },
                     )
                 }
