@@ -100,7 +100,9 @@ class FundingRepository @Inject constructor(
      */
     suspend fun fundableGates(): List<FundableGate> {
         val address = wallet.address.value ?: wallet.ensureCreated()
-        val chains = HavenChain.mainnets.toSet()
+        // All chains, not just mainnets: this deployment's gates live on Sepolia. holdings()
+        // only queries chains that actually have gates, so the extra entries cost nothing.
+        val chains = HavenChain.entries.toSet()
         val discovered = arkiv.discoverGates(chains).getOrDefault(emptyList())
         val own = arkiv.discoverUserCommunities(address).getOrDefault(emptyList()).map { it.gate }
         val gates = (discovered + own)

@@ -106,7 +106,9 @@ class LibraryRepository @Inject constructor(
     }
 
     private suspend fun build(address: String): Library? = coroutineScope {
-        val chains = HavenChain.mainnets.toSet()
+        // All chains, not just mainnets: this deployment's gates live on Sepolia, and
+        // holdings() only queries chains that actually have gates, so the extra entries cost nothing.
+        val chains = HavenChain.entries.toSet()
         val reached = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val discovered = arkiv.discoverGates(chains).onSuccess { reached.set(true) }.getOrDefault(emptyList())

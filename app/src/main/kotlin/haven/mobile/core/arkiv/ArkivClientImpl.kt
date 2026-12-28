@@ -96,8 +96,6 @@ class ArkivClientImpl @Inject constructor(
                 .put("updatedAt", false)
                 .put("expiresAt", true)
                 .put("creationFlags", false)
-                .put("contentType", true)
-                .put("payload", true)
                 .put("attributeSchema", false)
                 .put("attributes", true))
             .put("limit", "0x" + limit.toString(16))
@@ -162,20 +160,24 @@ class ArkivClientImpl @Inject constructor(
      */
     internal fun normalizeRpcEntity(raw: JSONObject): JSONObject {
         val out = JSONObject()
-        raw.optString("key", null)?.let { out.put("id", it); out.put("key", it); out.put("entityKey", it) }
-        raw.optString("owner", null)?.let { out.put("owner", it) }
-        raw.optString("creator", null)?.let { out.put("creator", it) }
-        raw.optString("contentType", null)?.let { out.put("contentType", it) }
-        // Payload is entity metadata JSON (attestations live under `attn`, locators like
-        // `piece` and gate blobs beside them); media bytes never touch the chain. Kept as
-        // text for the attestation parser, and merged below for every other reader.
-        raw.optString("payload", null)
-            ?.let { hexToBytesOrNull(it) }
-            ?.let { runCatching { it.toString(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-            ?.let { out.put("payloadJson", it) }
-        decodeRpcInt(raw.opt("createdAt"))?.let { out.put("createdAtBlock", it) }
-        decodeRpcInt(raw.opt("expiresAt"))?.let { out.put("expiresAtBlock", it) }
+        // System fields first: an attribute may share a name with one (a display-name
+        // `creator` attribute), and the row's own identity must win for the binding check.
+        (raw.optString("key", null)
+            ?: raw.optString("\$key", null)
+            ?: raw.optString("entityKey", null))
+            ?.let { out.put("id", it); out.put("key", it); out.put("entityKey", it) }
+        (raw.optString("owner", null)
+            ?: raw.optString("\$owner", null))
+            ?.let { out.put("owner", it) }
+        (raw.optString("creator", null)
+            ?: raw.optString("\$creator", null))
+            ?.let { out.put("creator", it) }
+        (decodeRpcInt(raw.opt("createdAt"))
+            ?: decodeRpcInt(raw.opt("\$createdAt")))
+            ?.let { out.put("createdAtBlock", it) }
+        (decodeRpcInt(raw.opt("expiresAt"))
+            ?: decodeRpcInt(raw.opt("\$expiresAt")))
+            ?.let { out.put("expiresAtBlock", it) }
         val attributes = raw.optJSONArray("attributes")
         if (attributes != null) {
             for (i in 0 until attributes.length()) {
@@ -185,6 +187,44 @@ class ArkivClientImpl @Inject constructor(
                     ?.let { out.put(name, it) }
             }
         }
+        // Legacy `$attributes` map of name -> {type, value}; flat attribute columns appear as
+        // top-level fields on the row. Both shapes are handled.
+        val attributeMap = raw.optJSONObject("\$attributes")
+        if (attributeMap != null) {
+            attributeMap.keys().forEach { name ->
+                val entry = attributeMap.optJSONObject(name) ?: return@forEach
+                decodeRpcValue(entry.optString("type", null), entry.opt("value"))
+                    ?.let { out.put(name, it) }
+            }
+        }
+        // Flat attribute fields: every top-level key that isn't a `$`-prefixed system
+        // field or a known system key is an attribute column.
+        val systemKeys = setOf("\$key", "\$owner", "\$creator", "\$createdAt",
+            "\$updatedAt", "\$expiresAt", "\$creationFlags", "\$attributes",
+            "\$attributeSchema", "key", "owner", "creator", "createdAt",
+            "updatedAt", "expiresAt", "creationFlags", "contentType",
+            "payload", "attributeSchema", "attributes", "data", "blockNumber",
+            "cursor", "count")
+        raw.keys().forEach { key ->
+            if (key !in systemKeys) {
+                decodeRpcValue(null, raw.opt(key))?.let { out.put(key, it) }
+            }
+        }
+        // `content_type` and `payload` are ordinary attributes, so they arrive inside the
+        // `attributes` array (and are already in `out` under their own names). Fall back to
+        // the top-level spelling for the legacy flat shape.
+        val contentType = out.optString("content_type", null)
+            ?: out.optString("contentType", null)
+            ?: raw.optString("content_type", null)
+            ?: raw.optString("contentType", null)
+        contentType?.let { out.put("contentType", it) }
+        // Payload is a bytes attribute: hex-encoded JSON bytes. Decode to UTF-8 text for
+        // the attestation parser, and merge below for every other reader.
+        (out.optString("payload", null) ?: raw.optString("payload", null))
+            ?.let { hexToBytesOrNull(it) }
+            ?.let { runCatching { it.toString(Charsets.UTF_8) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { out.put("payloadJson", it) }
         out.optString("payloadJson", null)?.takeIf { it.isNotBlank() }?.let { text ->
             val payload = runCatching { JSONObject(text) }.getOrNull() ?: return@let
             payload.keys().forEach { key ->
@@ -193,7 +233,9 @@ class ArkivClientImpl @Inject constructor(
         }
         // Row identity wins: a `creator` *attribute* (display name) must never overwrite the
         // creator address the binding check needs, so it is preserved under its own key.
-        raw.optString("creator", null)?.let { out.put("creatorAddress", it) }
+        (raw.optString("creator", null)
+            ?: raw.optString("\$creator", null))
+            ?.let { out.put("creatorAddress", it) }
         return out
     }
 
