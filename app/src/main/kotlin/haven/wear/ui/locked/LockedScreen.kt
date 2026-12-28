@@ -31,7 +31,7 @@ import haven.wear.ui.theme.HavenColors
  * Why a song won't play yet, and the one thing that changes that. Never an error screen: the track
  * exists, the watch just doesn't hold enough yet — or the premiere hasn't been pumped to its target.
  *
- * - Below threshold: the lock, what it takes, what the watch holds, and the address to send to.
+ * - Below threshold: the lock, what it takes, what the watch holds, and a way to fund the gate.
  * - Drip stage: a ring that fills as the market cap climbs toward the target. "Check again" asks the
  *   canister (no signature) and the ring moves, or the song opens.
  */
@@ -39,7 +39,7 @@ import haven.wear.ui.theme.HavenColors
 fun LockedScreen(
     track: Track,
     refreshing: Boolean,
-    onShowAddress: () -> Unit,
+    onFund: () -> Unit,
     onCheckAgain: () -> Unit,
     onPlay: () -> Unit,
 ) {
@@ -51,7 +51,7 @@ fun LockedScreen(
         edgeButton = {
             when (access) {
                 Access.Open -> EdgeButton(onClick = onPlay) { Text("Play") }
-                is Access.NeedsMore -> EdgeButton(onClick = onShowAddress) { Text("Watch address") }
+                is Access.NeedsMore -> EdgeButton(onClick = onFund) { Text("Add tokens") }
                 is Access.Drip -> EdgeButton(onClick = onCheckAgain, enabled = !refreshing) {
                     Text(if (refreshing) "Checking…" else "Check again")
                 }

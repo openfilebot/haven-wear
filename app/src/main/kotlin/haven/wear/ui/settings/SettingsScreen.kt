@@ -34,6 +34,7 @@ fun SettingsScreen(
     refreshing: Boolean,
     onAddress: () -> Unit,
     onRecovery: () -> Unit,
+    onFund: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
@@ -58,6 +59,14 @@ fun SettingsScreen(
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = { Icon(Glyphs.Lock, contentDescription = null, modifier = Modifier.size(18.dp), tint = HavenColors.Ember) },
                 ) { Text("Recovery phrase") }
+            }
+            item {
+                Button(
+                    onClick = onFund,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                ) { Text("Add unlock tokens") }
             }
             item {
                 Button(

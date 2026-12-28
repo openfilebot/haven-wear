@@ -1,0 +1,70 @@
+package haven.wear.funding
+
+import haven.mobile.core.collections.Holding
+import haven.mobile.core.domain.TokenGate
+import haven.mobile.core.domain.TokenStandard
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.math.BigInteger
+
+class DepositTest {
+
+    private val owner = "0x1111111111111111111111111111111111111111"
+    private val token = "0x2222222222222222222222222222222222222222"
+
+    private fun gate(
+        chain: String = "BaseMainnet",
+        standard: TokenStandard = TokenStandard.ERC20,
+        threshold: Double = 10.0,
+    ) = TokenGate(chain = chain, tokenAddress = token, threshold = threshold, tokenStandard = standard)
+
+    @Test
+    fun `erc20 link carries contract network and missing amount`() {
+        // 10 tokens at 18 decimals needed, 3 held → 7e18 base units missing.
+        val deposit = Deposit(
+            gate = gate(),
+            owner = owner,
+            reading = Holding(BigInteger("3000000000000000000"), 18, "HVN"),
+        )
+        assertEquals(
+            "ethereum:$token@8453/transfer?address=$owner&uint256=7000000000000000000",
+            deposit.link,
+        )
+    }
+
+    @Test
+    fun `missing never drops below one base unit`() {
+        val deposit = Deposit(
+            gate = gate(threshold = 1.0),
+            owner = owner,
+            reading = Holding(BigInteger("1000000000000000000"), 18, "HVN"),
+        )
+        assertEquals(
+            "ethereum:$token@8453/transfer?address=$owner&uint256=1",
+            deposit.link,
+        )
+    }
+
+    @Test
+    fun `collection link is the bare address on its network`() {
+        val deposit = Deposit(
+            gate = gate(standard = TokenStandard.ERC721, threshold = 1.0),
+            owner = owner,
+            reading = Holding(BigInteger.ONE, null, null),
+        )
+        assertEquals("ethereum:$owner@8453", deposit.link)
+    }
+
+    @Test
+    fun `unreadable chain falls back to the address alone`() {
+        val deposit = Deposit(gate = gate(chain = "not-a-chain"), owner = owner)
+        assertEquals(owner, deposit.link)
+    }
+
+    @Test
+    fun `erc20 without a reading yet still prefills contract and address`() {
+        val deposit = Deposit(gate = gate(), owner = owner)
+        // No decimals yet → no amount, but the token and network still make the send one tap.
+        assertEquals("ethereum:$token@8453/transfer?address=$owner", deposit.link)
+    }
+}

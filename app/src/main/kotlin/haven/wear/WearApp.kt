@@ -30,6 +30,9 @@ import com.google.android.horologist.audio.ui.VolumeViewModel
 import com.google.android.horologist.audio.ui.material3.VolumeScreen
 import com.google.android.horologist.audio.ui.volumeRotaryBehavior
 import com.google.android.horologist.media.ui.material3.screens.playerlibrarypager.PlayerLibraryPagerScreen
+import haven.mobile.core.collections.gateKeyOrNull
+import haven.wear.ui.funding.FundPickerScreen
+import haven.wear.ui.funding.FundScreen
 import haven.wear.ui.HavenViewModel
 import haven.wear.ui.library.ArtistsScreen
 import haven.wear.ui.library.CollectionsScreen
@@ -60,10 +63,13 @@ private object Routes {
     const val SETTINGS = "settings"
     const val ADDRESS = "address"
     const val RECOVERY = "recovery"
+    const val FUND = "fund"
+    const val FUND_GATE = "fund/{key}"
 
     fun collection(key: String) = "collection/${Uri.encode(key)}"
     fun artist(key: String) = "artist/${Uri.encode(key)}"
     fun locked(id: String) = "locked/${Uri.encode(id)}"
+    fun fund(key: String) = "fund/${Uri.encode(key)}"
 }
 
 /**
@@ -83,6 +89,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
     val chapters by vm.chapters.collectAsStateWithLifecycle()
     val address by vm.address.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val fundableGates by vm.fundableGates.collectAsStateWithLifecycle()
     val resume by resumeRequests.collectAsStateWithLifecycle()
     val showPlayer by vm.showPlayer.collectAsStateWithLifecycle()
 
@@ -258,10 +265,14 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     val id = entry.arguments?.getString("id")?.let(Uri::decode)
                     val track = id?.let { library?.track(it) }
                     if (track != null) {
+                        val fundKey = track.item.gate?.gateKeyOrNull()
                         LockedScreen(
                             track = track,
                             refreshing = refreshing,
-                            onShowAddress = { navController.navigate(Routes.ADDRESS) },
+                            onFund = {
+                                if (fundKey != null) navController.navigate(Routes.fund(fundKey))
+                                else navController.navigate(Routes.ADDRESS)
+                            },
                             onCheckAgain = vm::refresh,
                             onPlay = { vm.play(listOf(track)); navController.popToHome() },
                         )
@@ -274,8 +285,27 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                         refreshing = refreshing,
                         onAddress = { navController.navigate(Routes.ADDRESS) },
                         onRecovery = { navController.navigate(Routes.RECOVERY) },
+                        onFund = { navController.navigate(Routes.FUND) },
                         onRefresh = vm::refresh,
                     )
+                }
+                composable(Routes.FUND) {
+                    FundPickerScreen(
+                        gates = fundableGates,
+                        onSelect = { navController.navigate(Routes.fund(it)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Routes.FUND_GATE) { entry ->
+                    val key = entry.arguments?.getString("key")?.let(Uri::decode)
+                    val collection = library?.collections?.firstOrNull { it.key == key }
+                    if (key != null && collection != null) {
+                        FundScreen(
+                            gateKey = key,
+                            title = collection.title,
+                            onDone = { navController.popBackStack() },
+                        )
+                    }
                 }
                 composable(Routes.ADDRESS) {
                     AddressScreen(address = address, onDone = null)

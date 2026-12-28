@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import haven.mobile.core.collections.gateKeyOrNull
+import haven.mobile.core.domain.havenChain
+import haven.wear.funding.Deposit
+import haven.wear.funding.FundingRepository
 import haven.wear.library.Library
 import haven.wear.library.LibraryRepository
 import haven.wear.library.Track
@@ -15,6 +19,8 @@ import haven.wear.playback.NowPlaying
 import haven.wear.playback.PlayerConnection
 import haven.wear.playback.TrackFiles
 import haven.wear.playback.readId3Chapters
+import haven.wear.ui.components.pretty
+import haven.wear.ui.funding.FundableGate
 import haven.wear.wallet.WatchWallet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +40,7 @@ import javax.inject.Inject
 class HavenViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val libraryRepository: LibraryRepository,
+    private val fundingRepository: FundingRepository,
     private val player: PlayerConnection,
     private val wallet: WatchWallet,
     private val artworkStore: ArtworkStore,
@@ -47,6 +54,25 @@ class HavenViewModel @Inject constructor(
     val art: StateFlow<Map<String, Bitmap>> = artworkStore.art
     val nowPlaying: StateFlow<NowPlaying> = player.state
     val address: StateFlow<String?> = wallet.address
+    val deposit: StateFlow<Deposit?> = fundingRepository.deposit
+
+    /** Collections whose gate names a chain the watch can read — the fund picker list. */
+    val fundableGates: StateFlow<List<FundableGate>> = library
+        .map { lib ->
+            lib?.collections.orEmpty().mapNotNull { c ->
+                val gate = c.tracks.firstNotNullOfOrNull { it.item.gate } ?: return@mapNotNull null
+                val chain = gate.havenChain() ?: return@mapNotNull null
+                FundableGate(
+                    key = c.key,
+                    title = c.title,
+                    detail = listOfNotNull(
+                        chain.label,
+                        "hold ${java.math.BigDecimal.valueOf(gate.threshold).pretty()}",
+                    ).joinToString(" · "),
+                )
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _setupDone = MutableStateFlow(prefs.getBoolean(KEY_SETUP_DONE, false))
     val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
@@ -94,6 +120,16 @@ class HavenViewModel @Inject constructor(
     fun refresh() {
         viewModelScope.launch { libraryRepository.refresh() }
     }
+
+    /** Starts watching the gate's contract for this watch's address; the funding screen stops it. */
+    fun watchFunding(gateKey: String) {
+        val gate = library.value?.tracks?.firstNotNullOfOrNull { track ->
+            track.item.gate?.takeIf { it.gateKeyOrNull() == gateKey }
+        } ?: return
+        fundingRepository.watchFor(gateKey, gate)
+    }
+
+    fun stopFunding() = fundingRepository.stopWatching()
 
     /** Bumped whenever music is chosen, so Home turns to Now Playing. */
     private val _showPlayer = MutableStateFlow(0)
