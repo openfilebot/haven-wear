@@ -2,6 +2,7 @@ package haven.wear.library
 
 import cloud.filecoin.foc.cache.FocChain
 import cloud.filecoin.foc.cache.PieceRef
+import haven.mobile.core.collections.Holding
 import haven.mobile.core.domain.ArkivStatus
 import haven.mobile.core.domain.ContentCacheStatus
 import haven.mobile.core.domain.GateMetadata
@@ -32,6 +33,20 @@ internal object LibraryCodec {
         .put("updatedAt", library.updatedAtMillis)
         .put("titles", JSONObject(library.collectionTitles as Map<*, *>))
         .put(
+            "holdings",
+            JSONObject().apply {
+                library.holdings.forEach { (key, h) ->
+                    put(
+                        key,
+                        JSONObject()
+                            .put("balance", h.balance.toString())
+                            .putOpt("decimals", h.decimals)
+                            .putOpt("symbol", h.symbol),
+                    )
+                }
+            },
+        )
+        .put(
             "tracks",
             JSONArray().apply {
                 library.tracks.forEach { track ->
@@ -52,6 +67,14 @@ internal object LibraryCodec {
         if (root.optInt("v") != VERSION) return null
         val titlesObj = root.optJSONObject("titles") ?: JSONObject()
         val titles = titlesObj.keys().asSequence().associateWith { titlesObj.getString(it) }
+        val holdingsObj = root.optJSONObject("holdings") ?: JSONObject()
+        val holdings = holdingsObj.keys().asSequence().mapNotNull { key ->
+            val h = holdingsObj.optJSONObject(key) ?: return@mapNotNull null
+            val bal = runCatching { BigInteger(h.getString("balance")) }.getOrNull() ?: return@mapNotNull null
+            val dec = if (h.has("decimals") && !h.isNull("decimals")) h.getInt("decimals") else null
+            val sym = h.optString("symbol").takeIf { it.isNotEmpty() }
+            key to Holding(bal, dec, sym)
+        }.toMap()
         val array = root.getJSONArray("tracks")
         val tracks = (0 until array.length()).map { i ->
             val t = array.getJSONObject(i)
@@ -61,7 +84,7 @@ internal object LibraryCodec {
                 collectionKey = t.optString("collection").takeIf { it.isNotEmpty() },
             )
         }
-        Library(tracks, titles, root.optLong("updatedAt"))
+        Library(tracks, titles, root.optLong("updatedAt"), holdings)
     }.getOrNull()
 
     private fun encodeAccess(access: Access): JSONObject = when (access) {

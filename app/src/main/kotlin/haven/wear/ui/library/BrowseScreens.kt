@@ -36,25 +36,51 @@ import haven.wear.library.TrackCollection
 import haven.wear.ui.components.Cover
 import haven.wear.ui.components.Glyphs
 import haven.wear.ui.components.TrackRow
+import haven.wear.ui.components.pretty
 import haven.wear.ui.theme.HavenColors
 
 @Composable
-fun CollectionsScreen(collections: List<TrackCollection>, art: Map<String, Bitmap>, onOpen: (TrackCollection) -> Unit) {
+fun CollectionsScreen(
+    collections: List<TrackCollection>,
+    art: Map<String, Bitmap>,
+    onOpen: (TrackCollection) -> Unit,
+) {
     GroupList(
         title = "Collections",
         entries = collections.map { c ->
-            GroupEntry(c.key, c.title, subtitle(c.tracks.size, c.chain?.label), c.tracks.firstOrNull { art[it.id] != null }?.let { art[it.id] })
+            val heldText = c.holding?.let { "${it.wholeUnits.pretty()} ${it.symbol ?: c.title}".trim() }
+            val sub = listOfNotNull(
+                "${c.playableCount}/${c.tracks.size} open",
+                heldText ?: c.chain?.label,
+            ).joinToString(" · ")
+            GroupEntry(
+                key = c.key,
+                title = listOfNotNull(c.title, c.chain?.label).joinToString(" · "),
+                subtitle = sub,
+                art = c.tracks.firstOrNull { art[it.id] != null }?.let { art[it.id] },
+            )
         },
         onOpen = { key -> collections.firstOrNull { it.key == key }?.let(onOpen) },
     )
 }
 
 @Composable
-fun ArtistsScreen(artists: List<Artist>, art: Map<String, Bitmap>, onOpen: (Artist) -> Unit) {
+fun ArtistsScreen(
+    artists: List<Artist>,
+    art: Map<String, Bitmap>,
+    onOpen: (Artist) -> Unit,
+) {
     GroupList(
         title = "Artists",
         entries = artists.map { a ->
-            GroupEntry(a.key, a.name, subtitle(a.tracks.size, null), a.tracks.firstOrNull { art[it.id] != null }?.let { art[it.id] })
+            val countText = if (a.tracks.size == 1) "1 item" else "${a.tracks.size} items"
+            val openText = if (a.playableCount == a.tracks.size) "all open" else "${a.playableCount} open"
+            GroupEntry(
+                key = a.key,
+                title = a.name,
+                subtitle = "$countText · $openText",
+                art = a.tracks.firstOrNull { art[it.id] != null }?.let { art[it.id] },
+            )
         },
         onOpen = { key -> artists.firstOrNull { it.key == key }?.let(onOpen) },
     )
@@ -68,7 +94,14 @@ private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String)
     val spec = rememberTransformationSpec()
     ScreenScaffold(scrollState = state) { padding ->
         TransformingLazyColumn(state = state, contentPadding = padding) {
-            item { ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) { Text(title) } }
+            item {
+                ListHeader(
+                    modifier = Modifier.transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    Text(title)
+                }
+            }
             items(entries, key = { it.key }) { entry ->
                 Button(
                     onClick = { onOpen(entry.key) },
@@ -76,16 +109,18 @@ private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String)
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = { Cover(seed = entry.key, title = entry.title, art = entry.art, size = 32.dp) },
-                    secondaryLabel = { Text(entry.subtitle, color = HavenColors.Muted, maxLines = 1) },
-                ) { Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    secondaryLabel = { Text(entry.subtitle, color = HavenColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                ) {
+                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 }
 
 /**
- * A collection, an artist, or all songs. Big cover and title, then the two actions everyone wants —
- * play, shuffle — as a pair of round buttons, then the tracks.
+ * A collection, an artist, or all songs. Cover and title at top, Play & Shuffle for unlocked
+ * tracks (or a Fund Collection button if none are unlocked yet), then every track in order.
  */
 @Composable
 fun TrackListScreen(
@@ -98,10 +133,12 @@ fun TrackListScreen(
     onPlay: (Track?) -> Unit,
     onShuffle: () -> Unit,
     onLocked: (Track) -> Unit,
+    onFundCollection: (() -> Unit)? = null,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val anyPlayable = tracks.any { it.isPlayable }
+    val playableCount = tracks.count { it.isPlayable }
+    val anyPlayable = playableCount > 0
     ScreenScaffold(scrollState = state) { padding ->
         TransformingLazyColumn(state = state, contentPadding = padding) {
             item {
@@ -109,7 +146,7 @@ fun TrackListScreen(
                     Modifier.fillMaxWidth().transformedHeight(this, spec).padding(bottom = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Cover(seed = seed, title = title, art = tracks.firstNotNullOfOrNull { art[it.id] }, size = 52.dp)
+                    Cover(seed = seed, title = title, art = tracks.firstNotNullOfOrNull { art[it.id] }, size = 48.dp)
                     Text(
                         title,
                         style = MaterialTheme.typography.titleMedium,
@@ -118,7 +155,13 @@ fun TrackListScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp, start = 16.dp, end = 16.dp),
                     )
-                    if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HavenColors.Muted)
+                    val meta = listOfNotNull(subtitle, "$playableCount of ${tracks.size} unlocked").joinToString(" · ")
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (playableCount == tracks.size && tracks.isNotEmpty()) HavenColors.Mint else HavenColors.Muted,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
             if (anyPlayable) {
@@ -135,6 +178,23 @@ fun TrackListScreen(
                         FilledTonalIconButton(onClick = onShuffle) {
                             Icon(Glyphs.Shuffle, contentDescription = "Shuffle", modifier = Modifier.size(22.dp))
                         }
+                        if (onFundCollection != null && playableCount < tracks.size) {
+                            Spacer(Modifier.width(12.dp))
+                            FilledTonalIconButton(onClick = onFundCollection) {
+                                Icon(Glyphs.Wallet, contentDescription = "Add unlock tokens", modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            } else if (onFundCollection != null) {
+                item {
+                    Button(
+                        onClick = onFundCollection,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { Icon(Glyphs.Wallet, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    ) {
+                        Text("Add unlock tokens")
                     }
                 }
             }
@@ -150,6 +210,3 @@ fun TrackListScreen(
         }
     }
 }
-
-private fun subtitle(count: Int, chain: String?): String =
-    listOfNotNull(if (count == 1) "1 song" else "$count songs", chain).joinToString(" · ")

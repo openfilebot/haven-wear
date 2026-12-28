@@ -6,18 +6,21 @@ import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
 
 /**
- * Haven on the wrist: true black for the OLED, warm white type, and one colour — ember — reserved
- * for the thing you're most likely to do next (play, continue, unlock progress). Everything else is
- * greyscale so the music, and its artwork, carry the colour.
+ * Haven on the wrist: true black for OLED efficiency, warm white type, ember for primary actions
+ * and unlock calls-to-action, and mint exclusively for verified balances and unlocked states.
  */
 object HavenColors {
     val Ember = Color(0xFFFF7A59)
     val EmberDim = Color(0xFFD9573A)
     val EmberContainer = Color(0xFF3A1D14)
     val OnEmber = Color(0xFF1A0E0A)
+    val Mint = Color(0xFF4ADE80)
+    val MintContainer = Color(0xFF112D1D)
+    val OnMint = Color(0xFF061B0E)
+    val Warning = Color(0xFFFBBF24)
     val Ink = Color(0xFFF5F1EC)
     val Muted = Color(0xFFA7A3A0)
-    val Faint = Color(0xFF5E5A57)
+    val Faint = Color(0xFF6B6662)
     val Surface = Color(0xFF1C1A19)
     val SurfaceHigh = Color(0xFF2A2725)
     val Black = Color(0xFF000000)

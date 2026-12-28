@@ -18,7 +18,11 @@ import haven.wear.di.AppScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -72,6 +76,13 @@ class TrackFiles @Inject constructor(
     /** Live streaming sessions by track id; reused across ExoPlayer seek open/close cycles. */
     private val streamingSessions = ConcurrentHashMap<String, StreamingSession>()
 
+    /** Parsed ID3 chapters per track id, populated directly from the decrypted stream prefix. */
+    private val _chaptersByTrack = MutableStateFlow<Map<String, List<AudioChapter>>>(emptyMap())
+    val chaptersByTrack: StateFlow<Map<String, List<AudioChapter>>> = _chaptersByTrack.asStateFlow()
+
+    /** Tracks whose ID3 metadata probe has already been launched. */
+    private val probedTracks = ConcurrentHashMap.newKeySet<String>()
+
     /** One background fetch at a time: prefetch must never compete with the track that's playing. */
     private val prefetchPermit = Semaphore(1)
 
@@ -86,7 +97,10 @@ class TrackFiles @Inject constructor(
         val piece = item.pieceRef ?: throw HavenError.CacheMiss("This track has no stored content.")
         streamingSessions[item.id]
             ?.takeIf { it.pieceCid == piece.pieceCid && !it.isClosed }
-            ?.let { return@withContext preparationFor(it, item.isEncrypted) }
+            ?.let {
+                probeSessionMetadataAsync(item, it)
+                return@withContext preparationFor(it, item.isEncrypted)
+            }
 
         // Acquire and verify the decryption key BEFORE downloading the piece so an
         // unauthorized or unavailable gate fails fast without wasting watch bandwidth.
@@ -111,11 +125,11 @@ class TrackFiles @Inject constructor(
         }.getOrElse { err ->
             Timber.i("Progressive FEE playback unavailable for %s, falling back to file: %s", item.id, err.message)
             if (!item.isEncrypted) {
-                if (!artFile(piece.pieceCid).isFile) saveCover(item, rawFile)
+                probeFileMetadataAsync(item, rawFile)
                 StreamingPreparation.PlayFile(rawFile)
             } else {
                 val staged = decryptToStagedFile(item, piece.pieceCid, rawFile, requireNotNull(contentKey))
-                if (!artFile(piece.pieceCid).isFile) saveCover(item, staged)
+                probeFileMetadataAsync(item, staged)
                 StreamingPreparation.PlayFile(staged)
             }
         }
@@ -233,12 +247,72 @@ class TrackFiles @Inject constructor(
             val existing = streamingSessions.putIfAbsent(item.id, session)
             if (existing != null) {
                 session.close()
+                probeSessionMetadataAsync(item, existing)
                 return preparationFor(existing, item.isEncrypted)
             }
+            probeSessionMetadataAsync(item, session)
             return preparationFor(session, item.isEncrypted)
         } catch (e: Exception) {
             runCatching { (source as? Closeable)?.close() }
             throw e
+        }
+    }
+
+    /**
+     * Reads only the leading ID3v2 tag bytes from [session]'s decrypted stream to populate
+     * chapter cues and embedded `APIC` album art without downloading the rest of the piece.
+     */
+    private fun probeSessionMetadataAsync(item: MediaItem, session: StreamingSession) {
+        if (!probedTracks.add(item.id)) return
+        scope.launch(Dispatchers.IO) {
+            if (session.isClosed) {
+                probedTracks.remove(item.id)
+                return@launch
+            }
+            try {
+                session.acquire()
+            } catch (_: Exception) {
+                probedTracks.remove(item.id)
+                return@launch
+            }
+            try {
+                val tag = readId3TagFromRange(session.lengthBytes) { offset, len ->
+                    val env = session.envelope
+                    val cek = session.cek
+                    if (env != null && cek != null) {
+                        Fee.decryptRangeWithCek(session.source, env, offset, len, cek)
+                    } else {
+                        session.source.readAt(offset, len)
+                    }
+                }
+                if (tag != null) {
+                    val chapters = parseId3Chapters(tag)
+                    if (chapters.isNotEmpty()) {
+                        _chaptersByTrack.update { it + (item.id to chapters) }
+                    }
+                    val cid = item.pieceRef?.pieceCid
+                    if (cid != null && !artFile(cid).isFile) {
+                        parseId3Picture(tag)?.let { pic -> artwork.save(item.id, pic, artFile(cid)) }
+                    }
+                }
+            } catch (e: Exception) {
+                Timber.d(e, "ID3 prefix probe skipped for %s", item.id)
+                probedTracks.remove(item.id)
+            } finally {
+                session.release()
+            }
+        }
+    }
+
+    private fun probeFileMetadataAsync(item: MediaItem, audio: File) {
+        if (!probedTracks.add(item.id)) return
+        scope.launch(Dispatchers.IO) {
+            val chapters = readId3Chapters(audio)
+            if (chapters.isNotEmpty()) {
+                _chaptersByTrack.update { it + (item.id to chapters) }
+            }
+            val cid = item.pieceRef?.pieceCid
+            if (cid != null && !artFile(cid).isFile) saveCover(item, audio)
         }
     }
 

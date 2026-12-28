@@ -1,10 +1,15 @@
 package haven.wear.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
@@ -21,8 +26,8 @@ import haven.wear.ui.theme.HavenColors
 import java.math.BigDecimal
 
 /**
- * One song. Cover, title, artist — and, only when it matters, why it won't play yet, in words
- * rather than a code: "Hold 25 FWB" or "Unlocks at 5 ETH".
+ * One song or album row. Unlocked rows show cover, title, artist and runtime; locked rows overlay
+ * a subtle lock badge on the cover and state the exact missing or required token balance.
  */
 @Composable
 fun TransformingLazyColumnItemScope.TrackRow(
@@ -38,13 +43,36 @@ fun TransformingLazyColumnItemScope.TrackRow(
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
         transformation = SurfaceTransformation(spec),
         colors = ButtonDefaults.filledTonalButtonColors(),
-        icon = { Cover(seed = track.id, title = track.title, art = art, size = 32.dp) },
+        icon = {
+            Box(contentAlignment = Alignment.BottomEnd) {
+                Cover(seed = track.id, title = track.title, art = art, size = 32.dp)
+                if (locked) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .background(HavenColors.Black.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Glyphs.Lock,
+                            contentDescription = "Locked",
+                            tint = HavenColors.Ember,
+                            modifier = Modifier.size(10.dp),
+                        )
+                    }
+                }
+            }
+        },
         secondaryLabel = {
             Text(
-                text = accessLine(track) ?: track.artistName,
+                text = accessLine(track) ?: openSubtitle(track),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (locked) HavenColors.Ember else HavenColors.Muted,
+                color = when {
+                    isCurrent -> HavenColors.Ember
+                    locked -> HavenColors.Ember
+                    else -> HavenColors.Muted
+                },
             )
         },
     ) {
@@ -61,7 +89,7 @@ fun TransformingLazyColumnItemScope.TrackRow(
     }
 }
 
-/** A row that opens a list: glyph, label, count. */
+/** A row that opens a list: glyph, label, count/detail. */
 @Composable
 fun TransformingLazyColumnItemScope.NavRow(
     label: String,
@@ -69,23 +97,36 @@ fun TransformingLazyColumnItemScope.NavRow(
     spec: TransformationSpec,
     onClick: () -> Unit,
     detail: String? = null,
+    tint: Color = HavenColors.Ember,
 ) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
         transformation = SurfaceTransformation(spec),
         colors = ButtonDefaults.filledTonalButtonColors(),
-        icon = { Icon(glyph, contentDescription = null, modifier = Modifier.size(22.dp), tint = HavenColors.Ember) },
-        secondaryLabel = detail?.let { { Text(it, color = HavenColors.Muted) } },
+        icon = { Icon(glyph, contentDescription = null, modifier = Modifier.size(22.dp), tint = tint) },
+        secondaryLabel = detail?.let { { Text(it, color = HavenColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
     ) {
-        Text(label)
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+private fun openSubtitle(track: Track): String {
+    val dur = track.durationLabel
+    return if (dur != null) "${track.artistName} · $dur" else track.artistName
 }
 
 fun accessLine(track: Track): String? = when (val a = track.access) {
     Access.Open -> null
-    is Access.NeedsMore -> "Hold ${a.required.pretty()} ${a.symbol ?: "tokens"}"
-    is Access.Drip -> "Unlocks at ${a.required} ETH"
+    is Access.NeedsMore -> {
+        val sym = a.symbol ?: "tokens"
+        if (a.held.signum() > 0 && a.shortfall.signum() > 0) {
+            "Need ${a.shortfall.pretty()} more $sym (${a.required.pretty()})"
+        } else {
+            "Hold ${a.required.pretty()} $sym"
+        }
+    }
+    is Access.Drip -> "Premiere · ${(a.progress * 100).toInt()}% of ${a.required} ETH"
 }
 
 fun BigDecimal.pretty(): String {

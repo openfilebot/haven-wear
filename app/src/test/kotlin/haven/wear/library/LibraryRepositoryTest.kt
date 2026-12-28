@@ -115,20 +115,31 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `library is the intersection, audio only, with reasons for what is locked`() = runBlocking {
+    fun `library includes all audio tracks with open and locked reasons plus holdings`() = runBlocking {
         val repo = repo(FakeArkiv())
         assertTrue(repo.refresh())
         val lib = repo.library.value!!
 
-        assertEquals(setOf("open", "pricey", "premiere", "mine"), lib.tracks.map { it.id }.toSet())
+        // Every audio item appears (including zero-balance gates as NeedsMore) while videos stay out.
+        assertEquals(setOf("open", "pricey", "never", "premiere", "mine"), lib.tracks.map { it.id }.toSet())
         assertEquals(Access.Open, lib.track("open")!!.access)
         assertEquals(Access.Open, lib.track("mine")!!.access)
         val pricey = lib.track("pricey")!!.access as Access.NeedsMore
         assertEquals(0, pricey.required.compareTo(java.math.BigDecimal.TEN))
         assertEquals(0, pricey.held.compareTo(java.math.BigDecimal(3)))
         assertEquals("HVN", pricey.symbol)
+
+        val never = lib.track("never")!!.access as Access.NeedsMore
+        assertEquals(0, never.required.compareTo(java.math.BigDecimal.ONE))
+        assertEquals(0, never.held.compareTo(java.math.BigDecimal.ZERO))
+        assertEquals("NOPE", never.symbol)
+
         assertEquals(Access.Drip(BigInteger.valueOf(5), BigInteger.valueOf(2)), lib.track("premiere")!!.access)
         assertEquals("HVN", lib.collections.first { it.key == held.gateKeyOrNull() }.title)
+
+        // Instant in-memory balance update unlocks tracks without waiting for another Arkiv crawl.
+        repo.updateHoldings(mapOf(held.gateKeyOrNull()!! to Holding(BigInteger.TEN, null, "HVN")))
+        assertEquals(Access.Open, repo.library.value!!.track("pricey")!!.access)
 
         assertTrue(File(dir, "library.v1.json").isFile)
     }
@@ -140,6 +151,6 @@ class LibraryRepositoryTest {
         // The snapshot is loaded on init; a failed refresh must not replace it.
         assertFalse(offline.refresh())
         kotlinx.coroutines.delay(50)
-        assertEquals(4, offline.library.value?.tracks?.size)
+        assertEquals(5, offline.library.value?.tracks?.size)
     }
 }

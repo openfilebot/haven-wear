@@ -1,5 +1,6 @@
 package haven.wear.library
 
+import haven.mobile.core.collections.Holding
 import haven.mobile.core.domain.GateMetadata
 import haven.mobile.core.domain.HavenChain
 import haven.mobile.core.domain.MediaItem
@@ -15,11 +16,20 @@ data class Track(
 ) {
     val id: String get() = item.id
     val title: String get() = item.title.ifBlank { "Untitled" }
-    val artistKey: String get() =
-        (item.creatorHandle?.takeIf { it.isNotBlank() } ?: item.creatorAddress ?: item.owner).lowercase()
-    val artistName: String get() = item.creatorHandle?.takeIf { it.isNotBlank() } ?: shortAddress(item.owner)
+    val artistKey: String
+        get() = (item.creatorHandle?.takeIf { it.isNotBlank() }
+            ?: inferArtistFromTitle(item.title)
+            ?: item.creatorAddress
+            ?: item.owner).lowercase()
+    val artistName: String
+        get() = item.creatorHandle?.takeIf { it.isNotBlank() }
+            ?: inferArtistFromTitle(item.title)
+            ?: shortAddress(item.owner)
     val pieceCid: String? get() = item.pieceRef?.pieceCid
     val isPlayable: Boolean get() = access is Access.Open
+
+    val durationLabel: String?
+        get() = item.durationSeconds?.takeIf { it > 0 }?.let(::formatDuration)
 }
 
 /**
@@ -31,7 +41,10 @@ sealed interface Access {
     data object Open : Access
 
     /** Below the gate's threshold. Amounts are whole units (tokens, or items for a collection). */
-    data class NeedsMore(val required: BigDecimal, val held: BigDecimal, val symbol: String?) : Access
+    data class NeedsMore(val required: BigDecimal, val held: BigDecimal, val symbol: String?) : Access {
+        val shortfall: BigDecimal
+            get() = (required - held).max(BigDecimal.ZERO).stripTrailingZeros()
+    }
 
     /** A drip stage: opens when the token's market cap reaches [required] whole reserve units (ETH). */
     data class Drip(val required: BigInteger, val actual: BigInteger?) : Access {
@@ -48,30 +61,42 @@ data class TrackCollection(
     val title: String,
     val chain: HavenChain?,
     val tracks: List<Track>,
+    val holding: Holding? = null,
 ) {
     val playableCount: Int get() = tracks.count { it.isPlayable }
+    val lockedCount: Int get() = tracks.size - playableCount
 }
 
-data class Artist(val key: String, val name: String, val tracks: List<Track>)
+data class Artist(val key: String, val name: String, val tracks: List<Track>) {
+    val playableCount: Int get() = tracks.count { it.isPlayable }
+}
 
 data class Library(
     val tracks: List<Track>,
     val collectionTitles: Map<String, String>,
     val updatedAtMillis: Long,
+    val holdings: Map<String, Holding> = emptyMap(),
 ) {
     private val byId: Map<String, Track> = tracks.associateBy { it.id }
 
     fun track(id: String): Track? = byId[id]
 
+    val playableCount: Int by lazy { tracks.count { it.isPlayable } }
+    val lockedCount: Int get() = tracks.size - playableCount
+
+    val playableSongs: List<Track> by lazy { songs.filter { it.isPlayable } }
+
     val collections: List<TrackCollection> by lazy {
         tracks.filter { it.collectionKey != null }
             .groupBy { it.collectionKey!! }
             .map { (key, list) ->
+                val holding = holdings[key]
                 TrackCollection(
                     key = key,
-                    title = collectionTitles[key] ?: defaultCollectionTitle(key),
+                    title = collectionTitles[key] ?: holding?.symbol ?: defaultCollectionTitle(key),
                     chain = HavenChain.entries.firstOrNull { key.startsWith(it.aolVariant + ":") },
                     tracks = list.sortedWith(trackOrder),
+                    holding = holding,
                 )
             }
             .sortedWith(compareByDescending<TrackCollection> { it.playableCount > 0 }.thenBy { it.title.lowercase() })
@@ -80,7 +105,7 @@ data class Library(
     val artists: List<Artist> by lazy {
         tracks.groupBy { it.artistKey }
             .map { (key, list) -> Artist(key, list.first().artistName, list.sortedWith(trackOrder)) }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(compareByDescending<Artist> { it.playableCount > 0 }.thenBy { it.name.lowercase() })
     }
 
     val songs: List<Track> by lazy { tracks.sortedWith(trackOrder) }
@@ -88,8 +113,10 @@ data class Library(
     companion object {
         val EMPTY = Library(emptyList(), emptyMap(), 0L)
 
-        /** Playable first, then title — a locked song is still worth seeing, just not first. */
-        private val trackOrder = compareByDescending<Track> { it.isPlayable }.thenBy { it.title.lowercase() }
+        /** Playable first, then lowest required threshold, then title. */
+        private val trackOrder = compareByDescending<Track> { it.isPlayable }
+            .thenBy { it.item.gate?.threshold ?: 0.0 }
+            .thenBy { it.title.lowercase() }
     }
 }
 
@@ -99,6 +126,25 @@ fun shortAddress(address: String): String {
 }
 
 private fun defaultCollectionTitle(key: String): String = shortAddress(key.substringAfter(':'))
+
+/** Extracts `"Artist"` from `"Artist - Album (Year)"` when no explicit `creator` handle was published. */
+internal fun inferArtistFromTitle(title: String): String? {
+    val idx = title.indexOf(" - ")
+    if (idx <= 0) return null
+    return title.substring(0, idx).trim().takeIf { it.length in 2..48 }
+}
+
+fun formatDuration(seconds: Long): String {
+    if (seconds <= 0) return ""
+    val mins = seconds / 60
+    val secs = seconds % 60
+    val hours = mins / 60
+    return when {
+        hours > 0 -> "${hours}h ${mins % 60}m"
+        mins >= 10 -> "$mins min"
+        else -> "$mins:${secs.toString().padStart(2, '0')}"
+    }
+}
 
 /** True for sealed v4 drip stages. */
 internal val MediaItem.isDrip: Boolean

@@ -169,9 +169,6 @@ class ArkivClientImpl @Inject constructor(
         (raw.optString("owner", null)
             ?: raw.optString("\$owner", null))
             ?.let { out.put("owner", it) }
-        (raw.optString("creator", null)
-            ?: raw.optString("\$creator", null))
-            ?.let { out.put("creator", it) }
         (decodeRpcInt(raw.opt("createdAt"))
             ?: decodeRpcInt(raw.opt("\$createdAt")))
             ?.let { out.put("createdAtBlock", it) }
@@ -457,8 +454,9 @@ class ArkivClientImpl @Inject constructor(
             try {
                 // Same `$owner` lookup the SDK emits for `ownedBy` (lowercase verifies OK on-chain).
                 val (items, nextCursor, head) = queryPage("\$owner = addr(${owner.lowercase()})", pageSize, cursor, atBlock)
-                val mapped = resolveCreatedAt(items.map { it.toMediaItem() })
-                Result.success(ArkivPage(items = mapped, nextCursor = nextCursor, headBlock = head))
+                val mapped = items.mapNotNull { runCatching { it.toMediaItem() }.getOrNull() }
+                    .filter { !isExpired(it.expiresAtBlock, head) }
+                Result.success(ArkivPage(items = resolveCreatedAt(mapped), nextCursor = nextCursor, headBlock = head))
             } catch (e: HavenError) {
                 Result.failure(e)
             } catch (e: Exception) {
@@ -485,12 +483,84 @@ class ArkivClientImpl @Inject constructor(
                     )
                 val query = "${eqStr("gate_token", gate.tokenAddress)} AND ${eqNum("gate_chain", chainId)}"
                 val (items, nextCursor, head) = queryPage(query, pageSize, cursor, atBlock)
-                val mapped = resolveCreatedAt(items.map { it.toMediaItem() })
-                Result.success(ArkivPage(items = mapped, nextCursor = nextCursor, headBlock = head))
+                val direct = items.mapNotNull { runCatching { it.toMediaItem() }.getOrNull() }
+                    .filter { !isExpired(it.expiresAtBlock, head) }
+                if (direct.isNotEmpty() || cursor != null) {
+                    return@withContext Result.success(
+                        ArkivPage(items = resolveCreatedAt(direct), nextCursor = nextCursor, headBlock = head),
+                    )
+                }
+
+                // Fallback for schemas (e.g. `haven-full` on Rabdi) where `grp` is indexed
+                // (`indexed: true`) while `gate_token` and `gate_chain` are non-indexed
+                // (`indexed: false`), causing `arkiv_query` on `gate_token` to return 0 rows.
+                val scanned = mutableListOf<MediaItem>()
+                var scanCursor: String? = null
+                var scanAtBlock: Long? = atBlock ?: head
+                var pages = 0
+                do {
+                    val (pageItems, next, pageHead) = queryPage(HAVEN_GROUPS_QUERY, SCAN_PAGE_SIZE, scanCursor, scanAtBlock)
+                    if (scanAtBlock == null) scanAtBlock = pageHead
+                    for (raw in pageItems) {
+                        val media = runCatching { raw.toMediaItem() }.getOrNull() ?: continue
+                        if (isExpired(media.expiresAtBlock, pageHead ?: scanAtBlock)) continue
+                        val mediaGate = media.gate ?: continue
+                        if (mediaGate.tokenAddress.equals(gate.tokenAddress, ignoreCase = true) &&
+                            HavenChain.parse(mediaGate.chain)?.chainId == chainId
+                        ) {
+                            scanned += media
+                        }
+                    }
+                    scanCursor = next
+                    pages++
+                } while (scanCursor != null && pages < MAX_SCAN_PAGES)
+
+                Result.success(
+                    ArkivPage(
+                        items = resolveCreatedAt(scanned.distinctBy { it.id }),
+                        nextCursor = null,
+                        headBlock = scanAtBlock,
+                    ),
+                )
             } catch (e: HavenError) {
                 Result.failure(e)
             } catch (e: Exception) {
                 Result.failure(networkError("listMediaForCommunity", e))
+            }
+        }
+    }
+
+    override suspend fun listAudioMedia(chains: Set<HavenChain>): Result<List<MediaItem>> {
+        notConfigured<List<MediaItem>>()?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                // Single-pass scan over the indexed `grp` predicate (`HAVEN_GROUPS_QUERY`).
+                // Works even when `gate_token`/`gate_chain` are unindexed (`haven-full`),
+                // preserves each track's exact `gate_threshold` (instead of collapsing
+                // multi-tier tokens to a single min threshold), and ignores video-only rows.
+                val audio = LinkedHashMap<String, MediaItem>()
+                var cursor: String? = null
+                var atBlock: Long? = null
+                var pages = 0
+                do {
+                    val (items, next, head) = queryPage(HAVEN_GROUPS_QUERY, SCAN_PAGE_SIZE, cursor, atBlock)
+                    if (atBlock == null) atBlock = head
+                    for (raw in items) {
+                        val media = runCatching { raw.toMediaItem() }.getOrNull() ?: continue
+                        if (isExpired(media.expiresAtBlock, head ?: atBlock)) continue
+                        if (media.kind != haven.mobile.core.domain.MediaKind.AUDIO || media.pieceRef == null) continue
+                        val gateChain = media.gate?.let { HavenChain.parse(it.chain) }
+                        if (media.gate != null && gateChain !in chains) continue
+                        if (media.id.isNotBlank()) audio.putIfAbsent(media.id, media)
+                    }
+                    cursor = next
+                    pages++
+                } while (cursor != null && pages < MAX_SCAN_PAGES)
+                Result.success(resolveCreatedAt(audio.values.toList()))
+            } catch (e: HavenError) {
+                Result.failure(e)
+            } catch (e: Exception) {
+                Result.failure(networkError("listAudioMedia", e))
             }
         }
     }
@@ -856,10 +926,33 @@ class ArkivClientImpl @Inject constructor(
             // Local state. The mirror resolves it against the content cache immediately after this.
             contentCacheStatus = ContentCacheStatus.UNCACHED,
             lastAccessedAt = null,
-            durationSeconds = firstLong("dur_s"),
-            creatorHandle = firstString("creator", "creatorHandle"),
+            durationSeconds = firstLong("dur_s") ?: extendedDurationSeconds(),
+            creatorHandle = firstString("creator", "creatorHandle")
+                ?.takeUnless { it.matches(Regex("^0x[0-9a-fA-F]{40}$")) }
+                ?: extendedArtist(),
             creatorAddress = firstString("creatorAddress"),
         )
+    }
+
+    /** `x.durationSec` from `haven.audio.full` album payloads when `dur_s` attribute is absent. */
+    private fun JSONObject.extendedDurationSeconds(): Long? {
+        val x = optJSONObject("x") ?: return null
+        val sec = when (val v = x.opt("durationSec")) {
+            is Number -> v.toDouble()
+            is String -> v.trim().toDoubleOrNull()
+            else -> null
+        } ?: return null
+        return sec.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+    }
+
+    /** `x.artist` or `x.artists` from `haven.audio.full` album payloads when `creator` is absent. */
+    private fun JSONObject.extendedArtist(): String? {
+        val x = optJSONObject("x") ?: return null
+        x.optString("artist", null)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val arr = x.optJSONArray("artists") ?: return null
+        val names = (0 until arr.length())
+            .mapNotNull { arr.optString(it, null)?.trim()?.takeIf(String::isNotEmpty) }
+        return names.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 
     /**

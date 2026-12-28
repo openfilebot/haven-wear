@@ -67,4 +67,34 @@ class DepositTest {
         // No decimals yet → no amount, but the token and network still make the send one tap.
         assertEquals("ethereum:$token@8453/transfer?address=$owner", deposit.link)
     }
+
+    @Test
+    fun `already satisfied deposit omits dummy 1-unit prefill in qrTransferLink and tracks tiers`() {
+        val tiers = listOf(UnlockTier(10_000.0, 6), UnlockTier(1_000_000.0, 16))
+        val partial = Deposit(
+            gate = gate(threshold = 1_000_000.0),
+            owner = owner,
+            reading = Holding(BigInteger("50000"), 6, "USDC"),
+            initialBalance = BigInteger("50000"),
+            tiers = tiers,
+            totalTracks = 16,
+        )
+        assertEquals(false, partial.isSatisfied)
+        assertEquals(6, partial.unlockedTracks)
+        assertEquals("0.95", partial.shortfallWhole?.toPlainString())
+        assertEquals(
+            "ethereum:$token@8453/transfer?address=$owner&uint256=950000",
+            partial.qrTransferLink,
+        )
+
+        val full = partial.copy(
+            reading = Holding(BigInteger("1500000"), 6, "USDC"),
+            arrived = true,
+        )
+        assertEquals(true, full.isSatisfied)
+        assertEquals(16, full.unlockedTracks)
+        assertEquals("0", full.shortfallWhole?.toPlainString())
+        assertEquals("1.45", full.receivedWhole?.toPlainString())
+        assertEquals("ethereum:$token@8453/transfer?address=$owner", full.qrTransferLink)
+    }
 }

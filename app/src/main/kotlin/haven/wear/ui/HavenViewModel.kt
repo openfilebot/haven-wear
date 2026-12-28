@@ -1,11 +1,9 @@
 package haven.wear.ui
 
-import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import haven.wear.funding.Deposit
 import haven.wear.funding.FundableGate
 import haven.wear.funding.FundingRepository
@@ -17,13 +15,14 @@ import haven.wear.playback.AudioChapter
 import haven.wear.playback.NowPlaying
 import haven.wear.playback.PlayerConnection
 import haven.wear.playback.TrackFiles
-import haven.wear.playback.readId3Chapters
 import haven.wear.settings.ChainSettings
 import haven.wear.wallet.WatchWallet
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -31,12 +30,10 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * The whole app's state in one place — library, art, what's playing, the address — because on a
- * watch every screen is two taps from every other and they all show the same few things.
+ * Shared state for the watch app: music catalog, live token balances, artwork, and player state.
  */
 @HiltViewModel
 class HavenViewModel @Inject constructor(
-    @ApplicationContext context: Context,
     private val libraryRepository: LibraryRepository,
     private val fundingRepository: FundingRepository,
     private val player: PlayerConnection,
@@ -46,23 +43,20 @@ class HavenViewModel @Inject constructor(
     private val chainSettings: ChainSettings,
 ) : ViewModel() {
 
-    private val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
-
     val library: StateFlow<Library?> = libraryRepository.library
     val refreshing: StateFlow<Boolean> = libraryRepository.refreshing
+    val lastError: StateFlow<String?> = libraryRepository.lastError
     val art: StateFlow<Map<String, Bitmap>> = artworkStore.art
     val nowPlaying: StateFlow<NowPlaying> = player.state
     val address: StateFlow<String?> = wallet.address
     val deposit: StateFlow<Deposit?> = fundingRepository.deposit
     val includeTestnets: StateFlow<Boolean> = chainSettings.includeTestnets
+    val allowWatchSpeaker: StateFlow<Boolean> = chainSettings.allowWatchSpeaker
 
     private val _fundableGates = MutableStateFlow<List<FundableGate>>(emptyList())
     val fundableGates: StateFlow<List<FundableGate>> = _fundableGates.asStateFlow()
     private val _fundableLoading = MutableStateFlow(true)
     val fundableLoading: StateFlow<Boolean> = _fundableLoading.asStateFlow()
-
-    private val _setupDone = MutableStateFlow(prefs.getBoolean(KEY_SETUP_DONE, false))
-    val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
 
     val hasAnything: StateFlow<Boolean> = library
         .map { !it?.tracks.isNullOrEmpty() }
@@ -71,17 +65,19 @@ class HavenViewModel @Inject constructor(
     val positionMs: Long get() = player.positionMs
 
     /**
-     * Cue points inside the playing track: merged single-file albums carry one ID3 chapter
-     * per song, parsed from the local file (already on the watch — it is playing). Empty
-     * for ordinary tracks, so the chapters entry only appears where it leads somewhere.
+     * ID3 chapter cues for the playing track, populated directly from the decrypted stream prefix
+     * in [TrackFiles] without re-downloading full album blobs.
      */
-    private val _chapters = MutableStateFlow<List<AudioChapter>>(emptyList())
-    val chapters: StateFlow<List<AudioChapter>> = _chapters.asStateFlow()
+    val chapters: StateFlow<List<AudioChapter>> = combine(
+        player.state.map { it.mediaId }.distinctUntilChanged(),
+        trackFiles.chaptersByTrack,
+    ) { mediaId, byTrack ->
+        mediaId?.let { byTrack[it] }.orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
         refreshFundable()
-        // Covers saved beside tracks already on the watch come back after a restart.
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             trackFiles.pruneArt()
             library.collect { lib ->
                 artworkStore.load(
@@ -89,34 +85,26 @@ class HavenViewModel @Inject constructor(
                 )
             }
         }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            player.state.map { it.mediaId }.distinctUntilChanged().collect { id ->
-                val track = id?.let { libraryRepository.library.value?.track(it) }
-                _chapters.value = track?.let {
-                    runCatching { readId3Chapters(trackFiles.file(it.item)) }.getOrDefault(emptyList())
-                } ?: emptyList()
-            }
-        }
-    }
-
-    fun finishSetup() {
-        prefs.edit().putBoolean(KEY_SETUP_DONE, true).apply()
-        _setupDone.value = true
-        viewModelScope.launch { libraryRepository.refresh() }
     }
 
     fun refresh() {
-        viewModelScope.launch { libraryRepository.refresh() }
+        viewModelScope.launch {
+            libraryRepository.refresh()
+            refreshFundable()
+        }
     }
 
     /** Flips which chains gates are discovered on, then re-reads everything that depends on it. */
     fun setIncludeTestnets(enabled: Boolean) {
         chainSettings.setIncludeTestnets(enabled)
         refresh()
-        refreshFundable()
     }
 
-    /** Re-reads which gates Arkiv knows and what this address holds of each. */
+    fun setAllowWatchSpeaker(enabled: Boolean) {
+        chainSettings.setAllowWatchSpeaker(enabled)
+    }
+
+    /** Re-reads which audio gates Arkiv knows and what this address holds of each. */
     fun refreshFundable() {
         viewModelScope.launch {
             _fundableLoading.value = true
@@ -125,9 +113,14 @@ class HavenViewModel @Inject constructor(
         }
     }
 
-    /** Starts watching the gate's contract for this watch's address; the funding screen stops it. */
-    fun watchFunding(fundable: FundableGate) {
-        fundingRepository.watchFor(fundable.key, fundable.gate)
+    /** Starts watching [fundable]'s contract on this watch's wallet, optionally targeting a track's threshold. */
+    fun watchFunding(fundable: FundableGate, targetThresholdOverride: Double? = null) {
+        fundingRepository.watchFor(fundable, targetThresholdOverride)
+    }
+
+    /** Forces an immediate RPC balance check on the active funding screen. */
+    fun checkFundingNow() {
+        fundingRepository.checkNow()
     }
 
     fun stopFunding() = fundingRepository.stopWatching()
@@ -149,14 +142,11 @@ class HavenViewModel @Inject constructor(
     suspend fun recoveryWords(): List<String> = wallet.recoveryWords()
 
     fun togglePlay() = player.togglePlay()
+    fun retryPlayback() = player.retry()
     fun next() = player.next()
     fun previous() = player.previous()
     fun toggleShuffle() = player.toggleShuffle()
     fun cycleRepeat() = player.cycleRepeat()
     fun skipTo(index: Int) = player.skipTo(index)
     fun seekTo(positionMs: Long) = player.seekTo(positionMs)
-
-    private companion object {
-        const val KEY_SETUP_DONE = "setup_done"
-    }
 }

@@ -4,6 +4,7 @@ import haven.mobile.core.domain.Community
 import haven.mobile.core.domain.HavenChain
 import haven.mobile.core.domain.LaunchStage
 import haven.mobile.core.domain.MediaItem
+import haven.mobile.core.domain.MediaKind
 import haven.mobile.core.domain.TokenGate
 
 interface ArkivClient {
@@ -60,4 +61,33 @@ interface ArkivClient {
     suspend fun listLaunches(): Result<List<LaunchStage>>
 
     suspend fun getMedia(id: String): Result<MediaItem?>
+
+    /**
+     * Every active audio [MediaItem] on Arkiv across [chains] (plus ungated audio).
+     *
+     * Default delegates to [discoverGates] + [listMediaForCommunity] so lightweight test fakes work
+     * out of the box; [ArkivClientImpl] overrides with a single indexed `grp` scan so unindexed
+     * `gate_token`/`gate_chain` schemas (`haven-full`) return every audio entity with its own
+     * per-track threshold intact.
+     */
+    suspend fun listAudioMedia(
+        chains: Set<HavenChain> = HavenChain.mainnets.toSet(),
+    ): Result<List<MediaItem>> {
+        val gates = discoverGates(chains).getOrElse { return Result.failure(it) }
+        val out = LinkedHashMap<String, MediaItem>()
+        for (gate in gates) {
+            var cursor: String? = null
+            var pages = 0
+            do {
+                val page = listMediaForCommunity(gate, 50, cursor).getOrNull() ?: break
+                for (item in page.items) {
+                    if (item.kind == MediaKind.AUDIO && item.pieceRef != null) {
+                        out.putIfAbsent(item.id, item)
+                    }
+                }
+                cursor = page.nextCursor
+            } while (cursor != null && ++pages < 20)
+        }
+        return Result.success(out.values.toList())
+    }
 }

@@ -19,9 +19,15 @@ import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import haven.mobile.core.domain.error.HavenError
 import haven.wear.MainActivity
+import haven.wear.di.AppScope
 import haven.wear.library.Access
 import haven.wear.library.LibraryRepository
+import haven.wear.settings.ChainSettings
 import haven.wear.tile.ResumeTileService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -36,8 +42,11 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var library: LibraryRepository
     @Inject lateinit var files: TrackFiles
     @Inject lateinit var lastPlayed: LastPlayedStore
+    @Inject lateinit var chainSettings: ChainSettings
+    @Inject @AppScope lateinit var appScope: CoroutineScope
 
     private var session: MediaSession? = null
+    private var speakerJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -48,14 +57,19 @@ class PlaybackService : MediaSessionService() {
                 /* handleAudioFocus = */ true,
             )
             .setHandleAudioBecomingNoisy(true)
-            // Wear OS: never blare out of the watch speaker. With no headphones connected, playback
-            // waits and the system output switcher opens so the listener can pick their earbuds.
-            .setSuppressPlaybackOnUnsuitableOutput(true)
+            // Wear OS: suppress watch speaker unless the user explicitly enabled it in Settings.
+            .setSuppressPlaybackOnUnsuitableOutput(!chainSettings.allowWatchSpeaker.value)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
         player.addListener(PlayerEvents(player))
+
+        speakerJob = appScope.launch(Dispatchers.Main) {
+            chainSettings.allowWatchSpeaker.collect { allowSpeaker ->
+                player.setSuppressPlaybackOnUnsuitableOutput(!allowSpeaker)
+            }
+        }
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -77,6 +91,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        speakerJob?.cancel()
+        speakerJob = null
         saveQueue()
         session?.run {
             player.release()
@@ -129,11 +145,11 @@ class PlaybackService : MediaSessionService() {
             val id = player.currentMediaItem?.mediaId
             if (id != null && reason is HavenError.MarketCapNotReached) {
                 library.markLocked(id, Access.Drip(reason.required, reason.actual))
-            }
-            if (player.hasNextMediaItem()) {
-                player.seekToNextMediaItem()
-                player.prepare()
-                player.play()
+                if (player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                    player.play()
+                }
             }
         }
     }

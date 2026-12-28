@@ -246,4 +246,41 @@ class PayloadMergeTest {
         assertEquals("tiny", item.title)
         assertEquals(null, item.pieceRef)
     }
+
+    @Test
+    fun `audio extended x metadata populates durationSeconds and fallback artist`() {
+        val row = JSONObject()
+            .put("key", "0x" + "c9".repeat(32))
+            .put("owner", "0xc49ebdae93d4aa62f3d0205c64e2105a87fe77d0")
+            .put("creator", "0xc49ebdae93d4aa62f3d0205c64e2105a87fe77d0")
+            .put("attributes", JSONArray()
+                .put(attr("title", "str", "Late Night Orbit"))
+                .put(attr("gate_chain", "i32", 11155111))
+                .put(attr("gate_token", "str", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238"))
+                .put(attr("gate_threshold", "u256", "0xf4240"))
+                .put(attr("gate_type", "i32", 3))
+                .put(attr("grp", "str", "haven.audio.full"))
+                .put(attr("payload", "bytes", hexPayload(JSONObject()
+                    .put("piece", "bafkpiece")
+                    .put("ct", "audio/mpeg")
+                    .put("gate", JSONObject()
+                        .put("version", 3)
+                        .put("cid", "sha256:abc")
+                        .put("chain", "EthSepolia")
+                        .put("tokenAddress", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238")
+                        .put("threshold", "1000000")
+                        .put("epoch", 693)
+                        .put("encryptedAesKey", "SEALEDKEY")
+                        .toString())
+                    .put("x", JSONObject()
+                        .put("artists", JSONArray().put("Thrupence").put("Solar Bears"))
+                        .put("durationSec", 1759.7))
+                    .toString()))))
+        val item = with(client) { normalizeRpcEntity(row).toMediaItem() }
+
+        assertEquals(MediaKind.AUDIO, item.kind)
+        assertEquals(1759L, item.durationSeconds)
+        assertEquals("Thrupence, Solar Bears", item.creatorHandle)
+        assertEquals(1_000_000.0, item.gate?.threshold)
+    }
 }

@@ -2,6 +2,7 @@ package haven.wear
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -17,10 +19,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
@@ -31,9 +36,15 @@ import com.google.android.horologist.audio.ui.material3.VolumeScreen
 import com.google.android.horologist.audio.ui.volumeRotaryBehavior
 import com.google.android.horologist.media.ui.material3.screens.playerlibrarypager.PlayerLibraryPagerScreen
 import haven.mobile.core.collections.gateKeyOrNull
+import haven.mobile.core.domain.havenChain
+import haven.wear.funding.FundableGate
+import haven.wear.funding.UnlockTier
+import haven.wear.library.Library
+import haven.wear.library.shortAddress
+import haven.wear.ui.HavenViewModel
+import haven.wear.ui.components.pretty
 import haven.wear.ui.funding.FundPickerScreen
 import haven.wear.ui.funding.FundScreen
-import haven.wear.ui.HavenViewModel
 import haven.wear.ui.library.ArtistsScreen
 import haven.wear.ui.library.CollectionsScreen
 import haven.wear.ui.library.LibraryHome
@@ -49,11 +60,11 @@ import haven.wear.ui.theme.HavenTheme
 import kotlinx.coroutines.flow.StateFlow
 
 private object Routes {
-    const val SETUP = "setup"
     const val HOME = "home"
     const val VOLUME = "volume"
     const val QUEUE = "queue"
     const val CHAPTERS = "chapters"
+    const val UNLOCKED = "unlocked"
     const val COLLECTIONS = "collections"
     const val COLLECTION = "collection/{key}"
     const val ARTISTS = "artists"
@@ -64,17 +75,20 @@ private object Routes {
     const val ADDRESS = "address"
     const val RECOVERY = "recovery"
     const val FUND = "fund"
-    const val FUND_GATE = "fund/{key}"
+    const val FUND_GATE = "fund_gate/{key}?threshold={threshold}"
 
     fun collection(key: String) = "collection/${Uri.encode(key)}"
     fun artist(key: String) = "artist/${Uri.encode(key)}"
     fun locked(id: String) = "locked/${Uri.encode(id)}"
-    fun fund(key: String) = "fund/${Uri.encode(key)}"
+    fun fund(key: String, threshold: Double? = null): String {
+        val base = "fund_gate/${Uri.encode(key)}"
+        return if (threshold != null && threshold > 0.0) "$base?threshold=$threshold" else base
+    }
 }
 
 /**
- * Structure from Jetcaster's Wear app: a swipe-to-dismiss nav host whose root is Horologist's
- * player/library pager. Swipe left from Now Playing for the library; the crown is volume.
+ * Root Wear OS navigation: opens directly on the Player ⇄ Library pager so music and live wallet
+ * balances are immediately visible without a dead-end setup screen.
  */
 @OptIn(ExperimentalHorologistApi::class)
 @Composable
@@ -82,16 +96,17 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
     val vm: HavenViewModel = hiltViewModel()
     val volumeViewModel: VolumeViewModel = viewModel(factory = VolumeViewModel.Factory)
 
-    val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val lastError by vm.lastError.collectAsStateWithLifecycle()
     val art by vm.art.collectAsStateWithLifecycle()
     val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
     val chapters by vm.chapters.collectAsStateWithLifecycle()
     val address by vm.address.collectAsStateWithLifecycle()
-    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val fundableGates by vm.fundableGates.collectAsStateWithLifecycle()
     val fundableLoading by vm.fundableLoading.collectAsStateWithLifecycle()
     val includeTestnets by vm.includeTestnets.collectAsStateWithLifecycle()
+    val allowWatchSpeaker by vm.allowWatchSpeaker.collectAsStateWithLifecycle()
     val resume by resumeRequests.collectAsStateWithLifecycle()
     val showPlayer by vm.showPlayer.collectAsStateWithLifecycle()
 
@@ -99,34 +114,13 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
         AppScaffold {
             SwipeDismissableNavHost(
                 navController = navController,
-                startDestination = if (setupDone) Routes.HOME else Routes.SETUP,
+                startDestination = Routes.HOME,
                 state = rememberSwipeDismissableNavHostState(),
                 modifier = Modifier.background(Color.Black),
             ) {
-                composable(Routes.SETUP) {
-                    // First run asks which token to fund before anything else — the QR on the
-                    // funding screen carries contract, amount and address in one scan, so the
-                    // bare-address screen is only a Settings destination now.
-                    LaunchedEffect(Unit) { vm.finishSetup() }
-                    FundPickerScreen(
-                        gates = fundableGates,
-                        loading = fundableLoading,
-                        onSelect = { key ->
-                            navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
-                            navController.navigate(Routes.fund(key))
-                        },
-                        onBack = {
-                            navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
-                        },
-                    )
-                }
-
                 composable(Routes.HOME) { backStack ->
                     val volumeState by volumeViewModel.volumeUiState.collectAsStateWithLifecycle()
-                    // Open on the library when nothing is playing; on Now Playing when something is.
                     val pagerState = rememberPagerState(initialPage = if (nowPlaying.isEmpty) 1 else 0, pageCount = { 2 })
-                    // Turn to Now Playing once per new "music chosen" / Tile-resume signal — not every
-                    // time Home is shown again after browsing.
                     var handled by rememberSaveable { mutableIntStateOf(0) }
                     LaunchedEffect(resume + showPlayer) {
                         val signal = resume + showPlayer
@@ -147,6 +141,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                                 art = nowPlaying.mediaId?.let { art[it] },
                                 positionMs = { vm.positionMs },
                                 onTogglePlay = vm::togglePlay,
+                                onRetry = vm::retryPlayback,
                                 onNext = vm::next,
                                 onPrevious = vm::previous,
                                 onShuffle = vm::toggleShuffle,
@@ -169,22 +164,26 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                         libraryScreen = {
                             LibraryHome(
                                 library = library,
+                                refreshing = refreshing,
+                                lastError = lastError,
                                 art = art,
                                 currentId = nowPlaying.mediaId,
-                                onShuffleAll = { library?.let { vm.shuffle(it.songs) } },
+                                onShuffleAll = { library?.let { vm.shuffle(it.playableSongs) } },
+                                onUnlocked = { navController.navigate(Routes.UNLOCKED) },
                                 onCollections = { navController.navigate(Routes.COLLECTIONS) },
                                 onArtists = { navController.navigate(Routes.ARTISTS) },
                                 onSongs = { navController.navigate(Routes.SONGS) },
                                 onTrack = { track ->
                                     if (track.isPlayable) {
-                                        val recent = library?.tracks?.sortedByDescending { it.item.createdAt }.orEmpty()
-                                        vm.play(recent, track)
+                                        val queue = library?.playableSongs.orEmpty().ifEmpty { listOf(track) }
+                                        vm.play(queue, track)
                                     } else {
                                         navController.navigate(Routes.locked(track.id))
                                     }
                                 },
+                                onWallet = { navController.navigate(Routes.FUND) },
+                                onRefresh = vm::refresh,
                                 onSettings = { navController.navigate(Routes.SETTINGS) },
-                                onShowAddress = { navController.navigate(Routes.ADDRESS) },
                             )
                         },
                         backStack = backStack,
@@ -214,8 +213,25 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     )
                 }
 
+                composable(Routes.UNLOCKED) {
+                    val unlocked = library?.playableSongs.orEmpty()
+                    TrackListScreen(
+                        title = "Unlocked",
+                        subtitle = null,
+                        seed = "unlocked",
+                        tracks = unlocked,
+                        art = art,
+                        currentId = nowPlaying.mediaId,
+                        onPlay = { start -> vm.play(unlocked, start); navController.popToHome() },
+                        onShuffle = { vm.shuffle(unlocked); navController.popToHome() },
+                        onLocked = { navController.navigate(Routes.locked(it.id)) },
+                    )
+                }
+
                 composable(Routes.COLLECTIONS) {
-                    CollectionsScreen(library?.collections.orEmpty(), art) { navController.navigate(Routes.collection(it.key)) }
+                    CollectionsScreen(library?.collections.orEmpty(), art) {
+                        navController.navigate(Routes.collection(it.key))
+                    }
                 }
                 composable(Routes.COLLECTION) { entry ->
                     val key = entry.arguments?.getString("key")?.let(Uri::decode)
@@ -231,12 +247,15 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                             onPlay = { start -> vm.play(collection.tracks, start); navController.popToHome() },
                             onShuffle = { vm.shuffle(collection.tracks); navController.popToHome() },
                             onLocked = { navController.navigate(Routes.locked(it.id)) },
+                            onFundCollection = { navController.navigate(Routes.fund(collection.key)) },
                         )
                     }
                 }
 
                 composable(Routes.ARTISTS) {
-                    ArtistsScreen(library?.artists.orEmpty(), art) { navController.navigate(Routes.artist(it.key)) }
+                    ArtistsScreen(library?.artists.orEmpty(), art) {
+                        navController.navigate(Routes.artist(it.key))
+                    }
                 }
                 composable(Routes.ARTIST) { entry ->
                     val key = entry.arguments?.getString("key")?.let(Uri::decode)
@@ -259,7 +278,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                 composable(Routes.SONGS) {
                     val songs = library?.songs.orEmpty()
                     TrackListScreen(
-                        title = "Songs",
+                        title = "All Music",
                         subtitle = null,
                         seed = "songs",
                         tracks = songs,
@@ -268,6 +287,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                         onPlay = { start -> vm.play(songs, start); navController.popToHome() },
                         onShuffle = { vm.shuffle(songs); navController.popToHome() },
                         onLocked = { navController.navigate(Routes.locked(it.id)) },
+                        onFundCollection = { navController.navigate(Routes.FUND) },
                     )
                 }
 
@@ -276,11 +296,12 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     val track = id?.let { library?.track(it) }
                     if (track != null) {
                         val fundKey = track.item.gate?.gateKeyOrNull()
+                        val threshold = track.item.gate?.threshold
                         LockedScreen(
                             track = track,
                             refreshing = refreshing,
                             onFund = {
-                                if (fundKey != null) navController.navigate(Routes.fund(fundKey))
+                                if (fundKey != null) navController.navigate(Routes.fund(fundKey, threshold))
                                 else navController.navigate(Routes.ADDRESS)
                             },
                             onCheckAgain = vm::refresh,
@@ -294,35 +315,68 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                         address = address,
                         refreshing = refreshing,
                         includeTestnets = includeTestnets,
+                        allowWatchSpeaker = allowWatchSpeaker,
                         onAddress = { navController.navigate(Routes.ADDRESS) },
                         onRecovery = { navController.navigate(Routes.RECOVERY) },
                         onFund = { navController.navigate(Routes.FUND) },
                         onRefresh = vm::refresh,
                         onToggleTestnets = { vm.setIncludeTestnets(!includeTestnets) },
+                        onToggleSpeaker = { vm.setAllowWatchSpeaker(!allowWatchSpeaker) },
                     )
                 }
+
                 composable(Routes.FUND) {
                     LaunchedEffect(Unit) { vm.refreshFundable() }
                     FundPickerScreen(
+                        address = address,
                         gates = fundableGates,
                         loading = fundableLoading,
                         onSelect = { navController.navigate(Routes.fund(it)) },
+                        onShowAddress = { navController.navigate(Routes.ADDRESS) },
+                        onRefresh = vm::refresh,
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable(Routes.FUND_GATE) { entry ->
+
+                composable(
+                    route = Routes.FUND_GATE,
+                    arguments = listOf(
+                        navArgument("key") { type = NavType.StringType },
+                        navArgument("threshold") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
                     val key = entry.arguments?.getString("key")?.let(Uri::decode)
-                    val fundable = fundableGates.firstOrNull { it.key == key }
+                    val targetThreshold = entry.arguments?.getString("threshold")?.toDoubleOrNull()
+                    val fundable = remember(key, fundableGates, library) {
+                        key?.let { k ->
+                            fundableGates.firstOrNull { it.key == k } ?: fallbackFundableFromLibrary(k, library)
+                        }
+                    }
+                    LaunchedEffect(key, fundable == null) {
+                        if (fundable == null) vm.refreshFundable()
+                    }
                     if (fundable != null) {
                         FundScreen(
                             fundable = fundable,
-                            onDone = { navController.popBackStack(Routes.HOME, inclusive = false) },
+                            initialTargetThreshold = targetThreshold,
+                            onOpenMusic = { navController.popToHome() },
+                            onDone = { navController.popBackStack() },
                         )
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     }
                 }
+
                 composable(Routes.ADDRESS) {
                     AddressScreen(address = address, onDone = { navController.popBackStack() })
                 }
+
                 composable(Routes.RECOVERY) {
                     RecoveryPhraseScreen(loadWords = vm::recoveryWords, onDone = { navController.popBackStack() })
                 }
@@ -331,7 +385,34 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
     }
 }
 
-/** After choosing music, land on Now Playing — the answer to "did that work?". */
+private fun fallbackFundableFromLibrary(key: String, library: Library?): FundableGate? {
+    val tracks = library?.tracks?.filter { it.collectionKey == key }.orEmpty()
+    val gates = tracks.mapNotNull { it.item.gate }
+    val maxGate = gates.maxByOrNull { it.threshold } ?: return null
+    val chain = maxGate.havenChain() ?: return null
+    val holding = library?.holdings?.get(key)
+    val symbol = holding?.symbol ?: library?.collectionTitles?.get(key) ?: shortAddress(maxGate.tokenAddress)
+    val thresholds = gates.map { it.threshold }.sorted()
+    val tiers = thresholds.distinct().map { t -> UnlockTier(t, thresholds.count { it <= t }) }
+    val unlocked = if (holding == null) 0 else thresholds.count { holding.meets(it) }
+    val balanceLabel = holding?.let { "Have ${it.wholeUnits.pretty()} $symbol" } ?: chain.label
+    val unlockLabel = "$unlocked/${tracks.size} open"
+    return FundableGate(
+        key = key,
+        title = symbol,
+        chainLabel = chain.label,
+        balanceLabel = balanceLabel,
+        unlockLabel = unlockLabel,
+        detail = "$balanceLabel · $unlockLabel",
+        gate = maxGate,
+        holding = holding,
+        tiers = tiers,
+        unlockedTracks = unlocked,
+        totalTracks = tracks.size,
+    )
+}
+
+/** After choosing music, land on Home. */
 private fun NavHostController.popToHome() {
     popBackStack(Routes.HOME, inclusive = false)
 }

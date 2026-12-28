@@ -32,6 +32,8 @@ data class NowPlaying(
     val queueIndex: Int = -1,
     /** Waiting for headphones (Wear OS won't play music through the watch speaker). */
     val waitingForOutput: Boolean = false,
+    /** Human-readable unlock or streaming error when playback fails, cleared on play/retry. */
+    val error: String? = null,
 ) {
     val isEmpty: Boolean get() = mediaId == null
 }
@@ -86,7 +88,19 @@ class PlayerConnection @Inject constructor(
         c.play()
     }
 
-    fun togglePlay() = withController { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
+    fun togglePlay() = withController {
+        if (it.isPlaying) {
+            it.pause()
+        } else {
+            if (it.playbackState == Player.STATE_IDLE || it.playerError != null) it.prepare()
+            it.play()
+        }
+    }
+
+    fun retry() = withController {
+        it.prepare()
+        it.play()
+    }
     fun next() = withController { it.seekToNext() }
     fun previous() = withController { it.seekToPrevious() }
     fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
@@ -142,6 +156,17 @@ class PlayerConnection @Inject constructor(
             queueIndex = player.currentMediaItemIndex,
             waitingForOutput = player.playWhenReady && !player.isPlaying &&
                 player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT,
+            error = describeError(player.playerError),
         )
+    }
+
+    private fun describeError(err: Throwable?): String? {
+        if (err == null) return null
+        val chain = generateSequence(err) { it.cause }.toList()
+        chain.filterIsInstance<TrackUnavailableException>().firstOrNull()?.reason?.message
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        return chain.mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
+            .lastOrNull()
+            ?: "Playback failed. Tap to retry."
     }
 }

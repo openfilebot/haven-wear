@@ -157,6 +157,30 @@ class ChaptersTest {
         assertEquals(-1, chapterIndexAt(emptyList(), 1000L))
     }
 
+    @Test
+    fun `range tag reader and APIC cover extractor parse prefix without full file`() {
+        val fakeJpeg = ByteArray(32) { (0xAA + it).toByte() }
+        val apicBody = byteArrayOf(0x00) +
+            "image/jpeg".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0x00) +
+            byteArrayOf(0x03) + // front cover
+            "Cover".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0x00) +
+            fakeJpeg
+        val tag = tagV4(
+            chapV4("ch0", 0, 5000, "Opener"),
+            frameV4("APIC", apicBody),
+        )
+        val fullStream = tag + ByteArray(64 * 1024) { 0x11 }
+        var maxOffsetRead = 0L
+        val extractedTag = readId3TagFromRange(fullStream.size.toLong()) { offset, len ->
+            maxOffsetRead = maxOf(maxOffsetRead, offset + len)
+            fullStream.copyOfRange(offset.toInt(), (offset + len).toInt())
+        }!!
+
+        assertEquals(tag.size.toLong(), maxOffsetRead)
+        assertEquals(listOf("Opener"), parseId3Chapters(extractedTag).map { it.title })
+        assertTrue(fakeJpeg.contentEquals(parseId3Picture(extractedTag)))
+    }
+
     // ── Fixture builders ────────────────────────────────────────────────────────────
 
     private fun tagHeader(major: Int, flags: Int, bodySize: Int): ByteArray {

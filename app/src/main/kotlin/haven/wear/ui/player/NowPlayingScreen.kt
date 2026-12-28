@@ -14,20 +14,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
@@ -46,16 +51,8 @@ import haven.wear.ui.theme.HavenColors
 import kotlinx.coroutines.delay
 
 /**
- * Now Playing. Horologist's round-screen player layout; everything inside it is Haven's:
- *
- * - Background: a soft glow in the colour of the album art (or the generated cover), so each song
- *   tints the watch a little differently. Cross-fades between tracks.
- * - Centre: title (marquee when long) and artist.
- * - Transport: previous · play/pause · next, with the song's progress as a thin ring around play —
- *   one glance, no scrubber to fiddle with on a 1.4" screen.
- * - Bottom: shuffle · queue · repeat. Volume is the crown.
- * - Chapters: a merged album names its playing track under the artist; tapping the text
- *   opens the chapter list. Ordinary tracks show nothing extra.
+ * Now Playing: album-tinted radial glow, marquee title & artist, chapter pill for merged albums,
+ * real-time unlock/buffering spinner, explicit error retry, and crown volume control.
  */
 @Composable
 fun NowPlayingScreen(
@@ -63,6 +60,7 @@ fun NowPlayingScreen(
     art: Bitmap?,
     positionMs: () -> Long,
     onTogglePlay: () -> Unit,
+    onRetry: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onShuffle: () -> Unit,
@@ -73,11 +71,13 @@ fun NowPlayingScreen(
     modifier: Modifier = Modifier,
 ) {
     var progress by remember { mutableFloatStateOf(0f) }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
     var chapterIndex by remember { mutableIntStateOf(-1) }
     LaunchedEffect(state.mediaId, state.isPlaying, state.durationMs, chapters) {
         while (true) {
-            val position = positionMs()
-            progress = if (state.durationMs > 0) position.toFloat() / state.durationMs else 0f
+            val position = positionMs().coerceAtLeast(0L)
+            elapsedMs = position
+            progress = if (state.durationMs > 0) (position.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
             chapterIndex = chapterIndexAt(chapters, position)
             if (!state.isPlaying) break
             delay(500)
@@ -91,6 +91,10 @@ fun NowPlayingScreen(
     }
     val glow by animateColorAsState(glowTarget, animationSpec = tween(700), label = "glow")
 
+    val chapterLabel = chapters.getOrNull(chapterIndex)?.let { ch ->
+        "${chapterIndex + 1}/${chapters.size} · ${ch.title}"
+    }
+
     PlayerScreen(
         modifier = modifier,
         background = {
@@ -100,12 +104,20 @@ fun NowPlayingScreen(
                 ),
             )
         },
-        mediaDisplay = { MediaText(state, chapters.getOrNull(chapterIndex)?.title, onChapters?.takeIf { chapters.isNotEmpty() }) },
+        mediaDisplay = {
+            MediaText(
+                state = state,
+                elapsedMs = elapsedMs,
+                chapterTitle = chapterLabel,
+                onChapters = onChapters?.takeIf { chapters.isNotEmpty() },
+                onRetry = onRetry,
+            )
+        },
         controlButtons = {
             Transport(
                 state = state,
                 progress = { progress },
-                onTogglePlay = onTogglePlay,
+                onTogglePlay = if (state.error != null) onRetry else onTogglePlay,
                 onNext = onNext,
                 onPrevious = onPrevious,
             )
@@ -131,20 +143,64 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun MediaText(state: NowPlaying, chapterTitle: String?, onChapters: (() -> Unit)?) {
+private fun MediaText(
+    state: NowPlaying,
+    elapsedMs: Long,
+    chapterTitle: String?,
+    onChapters: (() -> Unit)?,
+    onRetry: () -> Unit,
+) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 28.dp)
-            .then(if (onChapters != null) Modifier.clickable(onClick = onChapters) else Modifier),
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when {
             state.isEmpty -> {
                 Text("Not playing", style = MaterialTheme.typography.titleMedium, color = HavenColors.Ink)
-                Text("Swipe for your library", style = MaterialTheme.typography.bodySmall, color = HavenColors.Muted)
+                Text("Swipe left for Haven Music", style = MaterialTheme.typography.bodySmall, color = HavenColors.Muted)
             }
             state.waitingForOutput -> {
                 Icon(Glyphs.Headphones, contentDescription = null, tint = HavenColors.Ember, modifier = Modifier.size(18.dp))
-                Text("Connect headphones", style = MaterialTheme.typography.titleSmall, color = HavenColors.Ink, textAlign = TextAlign.Center)
+                Text(
+                    "Connect headphones",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = HavenColors.Ink,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    "Or enable Watch speaker in Settings",
+                    style = MaterialTheme.typography.bodyExtraSmall,
+                    color = HavenColors.Muted,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            state.error != null -> {
+                Text(
+                    state.title.orEmpty().ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = HavenColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    state.error,
+                    style = MaterialTheme.typography.bodyExtraSmall,
+                    color = HavenColors.Warning,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(HavenColors.SurfaceHigh)
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                ) {
+                    Text("Tap to retry", style = MaterialTheme.typography.labelSmall, color = HavenColors.Ember)
+                }
             }
             else -> {
                 Text(
@@ -154,11 +210,20 @@ private fun MediaText(state: NowPlaying, chapterTitle: String?, onChapters: (() 
                     maxLines = 1,
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
                 )
+                val subtitle = when {
+                    state.isBuffering -> "Unlocking & streaming…"
+                    state.durationMs > 0 -> listOfNotNull(
+                        state.artist?.takeIf { it.isNotBlank() },
+                        "${formatClock(elapsedMs)} / ${formatClock(state.durationMs)}",
+                    ).joinToString(" · ")
+                    else -> state.artist.orEmpty()
+                }
                 Text(
-                    state.artist.orEmpty(),
+                    subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = HavenColors.Muted,
+                    color = if (state.isBuffering) HavenColors.Ember else HavenColors.Muted,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (chapterTitle != null) {
                     Text(
@@ -166,7 +231,9 @@ private fun MediaText(state: NowPlaying, chapterTitle: String?, onChapters: (() 
                         style = MaterialTheme.typography.bodySmall,
                         color = HavenColors.Ember,
                         maxLines = 1,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
+                        modifier = Modifier
+                            .then(if (onChapters != null) Modifier.clickable(onClick = onChapters) else Modifier)
+                            .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
                     )
                 }
             }
@@ -191,17 +258,27 @@ private fun Transport(
             Icon(Glyphs.Previous, contentDescription = "Previous", modifier = Modifier.size(26.dp))
         }
         Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-            ProgressRing(progress = progress, stroke = 3.dp)
+            if (state.isBuffering) {
+                CircularProgressIndicator(modifier = Modifier.fillMaxSize(), strokeWidth = 3.dp)
+            } else {
+                ProgressRing(progress = progress, stroke = 3.dp)
+            }
             FilledIconButton(
                 onClick = onTogglePlay,
                 enabled = !state.isEmpty,
                 modifier = Modifier.size(52.dp),
             ) {
-                Icon(
-                    if (state.isPlaying) Glyphs.Pause else Glyphs.Play,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(28.dp),
-                )
+                val icon = when {
+                    state.error != null -> Glyphs.Refresh
+                    state.isPlaying || state.isBuffering -> Glyphs.Pause
+                    else -> Glyphs.Play
+                }
+                val label = when {
+                    state.error != null -> "Retry"
+                    state.isPlaying || state.isBuffering -> "Pause"
+                    else -> "Play"
+                }
+                Icon(icon, contentDescription = label, modifier = Modifier.size(28.dp))
             }
         }
         IconButton(onClick = onNext, enabled = state.hasNext) {
@@ -227,5 +304,17 @@ private fun SmallToggle(
         ),
     ) {
         Icon(glyph, contentDescription = label, modifier = Modifier.size(20.dp))
+    }
+}
+
+private fun formatClock(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val sec = totalSec % 60
+    val min = (totalSec / 60) % 60
+    val hr = totalSec / 3600
+    return if (hr > 0) {
+        "$hr:${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}"
+    } else {
+        "$min:${sec.toString().padStart(2, '0')}"
     }
 }

@@ -122,6 +122,89 @@ fun readId3Chapters(file: File, maxTagBytes: Int = MAX_TAG_BYTES): List<AudioCha
     }.getOrElse { emptyList() }
 }
 
+/**
+ * Reads the complete ID3v2 header + body from a random-access range reader (e.g. a decrypted
+ * progressive FEE stream prefix) without downloading the rest of the audio file.
+ */
+fun readId3TagFromRange(
+    totalLength: Long,
+    maxTagBytes: Int = MAX_TAG_BYTES,
+    readAt: (offset: Long, length: Int) -> ByteArray,
+): ByteArray? = runCatching {
+    if (totalLength < ID3_HEADER_SIZE) return null
+    val header = readAt(0L, ID3_HEADER_SIZE)
+    if (header.size < ID3_HEADER_SIZE) return null
+    if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+        return null
+    }
+    val major = header[3].toInt() and 0xFF
+    if (major != 3 && major != 4) return null
+    val tagSize = syncsafe(header, 6)
+    if (tagSize <= 0 || tagSize > maxTagBytes) return null
+    val totalWant = minOf((ID3_HEADER_SIZE + tagSize).toLong(), totalLength).toInt()
+    readAt(0L, totalWant)
+}.getOrNull()
+
+/**
+ * Extracts the first embedded cover image (`APIC` frame) from an ID3v2.3/v2.4 [tag], or null if
+ * none is present. Enables instant album art while progressively streaming FEE-encrypted MP3s.
+ */
+fun parseId3Picture(tag: ByteArray): ByteArray? {
+    if (tag.size < ID3_HEADER_SIZE) return null
+    if (tag[0] != 'I'.code.toByte() || tag[1] != 'D'.code.toByte() || tag[2] != '3'.code.toByte()) return null
+    val major = tag[3].toInt() and 0xFF
+    if (major != 3 && major != 4) return null
+    val flags = tag[5].toInt() and 0xFF
+    val tagSize = syncsafe(tag, 6)
+    var body = tag.copyOfRange(ID3_HEADER_SIZE, minOf(ID3_HEADER_SIZE + tagSize, tag.size))
+    if (flags and UNSYNC_FLAG != 0) body = deunsync(body)
+    if (flags and EXT_HEADER_FLAG != 0) {
+        val skip = if (major == 3) u32(body, 0) else syncsafe(body, 0) + 4
+        if (skip < 0 || skip > body.size) return null
+        body = body.copyOfRange(skip, body.size)
+    }
+
+    var pos = 0
+    while (pos + FRAME_HEADER_SIZE <= body.size) {
+        if (body[pos] == 0.toByte()) break
+        val id = String(body, pos, 4, Charsets.ISO_8859_1)
+        val size = if (major == 3) u32(body, pos + 4) else syncsafe(body, pos + 4)
+        val frameFlags = u16(body, pos + 8)
+        val dataStart = pos + FRAME_HEADER_SIZE
+        val opaque = frameFlags and (if (major == 3) 0x0080 or 0x0040 else 0x0008 or 0x0004) != 0
+        if (size < 0 || dataStart + size > body.size) break
+        if (!opaque && id == "APIC" && size > 4) {
+            val apic = body.copyOfRange(dataStart, dataStart + size)
+            extractApicBytes(apic)?.let { return it }
+        }
+        pos = dataStart + size
+    }
+    return null
+}
+
+private fun extractApicBytes(apic: ByteArray): ByteArray? {
+    if (apic.size < 4) return null
+    val encoding = apic[0].toInt() and 0xFF
+    val (_, afterMime) = cstr(apic, 1) ?: return null
+    if (afterMime >= apic.size) return null
+    // Skip 1-byte picture type, then null-terminated description (1-byte null for Latin-1/UTF-8, 2-byte aligned null for UTF-16).
+    var pos = afterMime + 1
+    if (encoding == 1 || encoding == 2) {
+        while (pos + 1 < apic.size) {
+            if (apic[pos] == 0.toByte() && apic[pos + 1] == 0.toByte()) {
+                pos += 2
+                break
+            }
+            pos += 2
+        }
+    } else {
+        while (pos < apic.size && apic[pos] != 0.toByte()) pos++
+        pos += 1
+    }
+    if (pos >= apic.size) return null
+    return apic.copyOfRange(pos, apic.size).takeIf { it.size > 16 }
+}
+
 /** A `CHAP` frame before display ordering: element id, seek target, subframe title. */
 private data class ParsedChapter(val elementId: String, val startMs: Long, val title: String)
 

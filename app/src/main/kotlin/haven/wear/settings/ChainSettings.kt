@@ -25,12 +25,21 @@ class ChainSettings @Inject constructor(
     private val _includeTestnets = MutableStateFlow(prefs.getBoolean(KEY_INCLUDE_TESTNETS, true))
     val includeTestnets: StateFlow<Boolean> = _includeTestnets.asStateFlow()
 
+    private val _allowWatchSpeaker = MutableStateFlow(prefs.getBoolean(KEY_ALLOW_SPEAKER, false))
+    val allowWatchSpeaker: StateFlow<Boolean> = _allowWatchSpeaker.asStateFlow()
+
     fun setIncludeTestnets(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_INCLUDE_TESTNETS, enabled).apply()
         _includeTestnets.value = enabled
     }
 
+    fun setAllowWatchSpeaker(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ALLOW_SPEAKER, enabled).apply()
+        _allowWatchSpeaker.value = enabled
+    }
+
     private companion object {
         const val KEY_INCLUDE_TESTNETS = "include_testnets"
+        const val KEY_ALLOW_SPEAKER = "allow_watch_speaker"
     }
 }

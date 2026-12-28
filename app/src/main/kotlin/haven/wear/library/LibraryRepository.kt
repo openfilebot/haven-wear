@@ -9,7 +9,6 @@ import haven.mobile.core.collections.gateKeyOrNull
 import haven.mobile.core.domain.HavenChain
 import haven.mobile.core.domain.MediaItem
 import haven.mobile.core.domain.MediaKind
-import haven.mobile.core.domain.TokenGate
 import haven.mobile.core.domain.error.HavenError
 import haven.mobile.core.haven.aol.HavenAol
 import haven.wear.di.AppScope
@@ -31,23 +30,18 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
-import java.math.BigDecimal
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The watch's music: Arkiv's gate conditions ∩ what this watch's address holds, audio only.
+ * The watch's music catalog and unlock state: every audio item on Arkiv paired with live
+ * on-chain token holdings for this watch's wallet.
  *
- * Local-first. The last library is on disk and is what the first frame shows; a refresh replaces it
- * silently when it succeeds and changes nothing when it doesn't. There is no offline mode and no
- * error banner for an unreachable network — what can be played, plays.
- *
- * What goes in (same intersection as haven-mobile's `refreshAccessible`):
- *  - every gate Arkiv knows of where this address holds *something* — enough to open it, or not yet
- *    enough (those tracks show as locked, with how much more is needed);
- *  - drip stages, whose gates usually ask for nothing and so match every holder; they show progress
- *    toward the market-cap target until it opens;
- *  - the address's own uploads.
+ * Unlike the earlier design (which hid communities when balance was 0 and broke completely
+ * whenever `gate_token` wasn't indexed on Arkiv), the watch discovers all audio tracks in a
+ * single indexed scan, checks balances across every referenced token contract, surfaces unlocked
+ * tracks at the top ready to play, and keeps locked tracks visible with their exact token
+ * shortfall so the listener always sees what music exists and what balance opens it.
  */
 @Singleton
 class LibraryRepository @Inject constructor(
@@ -69,6 +63,9 @@ class LibraryRepository @Inject constructor(
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
     init {
         scope.launch(Dispatchers.IO) {
             val snapshot = runCatching { file.takeIf { it.isFile }?.readText()?.let(LibraryCodec::decode) }.getOrNull()
@@ -81,8 +78,9 @@ class LibraryRepository @Inject constructor(
     /** Refreshes unless the library is younger than [maxAgeMillis]. Never throws. */
     fun refreshIfStale(maxAgeMillis: Long = STALE_AFTER_MILLIS) {
         scope.launch {
-            val age = System.currentTimeMillis() - (_library.value?.updatedAtMillis ?: 0L)
-            if (age >= maxAgeMillis) refresh()
+            val current = _library.value
+            val age = System.currentTimeMillis() - (current?.updatedAtMillis ?: 0L)
+            if (age >= maxAgeMillis || current?.tracks.isNullOrEmpty()) refresh()
         }
     }
 
@@ -91,16 +89,18 @@ class LibraryRepository @Inject constructor(
         _refreshing.value = true
         try {
             val address = wallet.address.value ?: wallet.ensureCreated()
-            val built = build(address) ?: return false
-            _library.value = built
-            withContext(Dispatchers.IO) {
-                val tmp = File(file.parentFile, "${file.name}.tmp")
-                tmp.writeText(LibraryCodec.encode(built))
-                tmp.renameTo(file)
+            val built = build(address)
+            if (built == null) {
+                if (_lastError.value == null) _lastError.value = "Couldn't reach Arkiv network."
+                return false
             }
+            _lastError.value = null
+            _library.value = built
+            persistSnapshot(built)
             true
         } catch (e: Exception) {
             Timber.w(e, "library refresh failed")
+            _lastError.value = e.message ?: "Refresh failed."
             false
         } finally {
             _refreshing.value = false
@@ -108,61 +108,53 @@ class LibraryRepository @Inject constructor(
     }
 
     private suspend fun build(address: String): Library? = coroutineScope {
-        // holdings() only queries chains that actually have gates, so widening the set costs
-        // nothing beyond the discovery query. Testnets are opt-out (Settings) — a testnet
-        // deployment has all its gates on Sepolia.
         val chains = checkedChains()
         val reached = java.util.concurrent.atomic.AtomicBoolean(false)
+        var failureMessage: String? = null
 
-        val discovered = arkiv.discoverGates(chains).onSuccess { reached.set(true) }.getOrDefault(emptyList())
-        val ownCommunities = arkiv.discoverUserCommunities(address).getOrDefault(emptyList()).map { it.gate }
-        val gates = (discovered + ownCommunities).distinctBy { it.gateKeyOrNull() }
-
-        val holdings = if (gates.isEmpty()) emptyMap() else access.holdings(address, gates, chains)
-
-        // A gate is in the library when the address holds any of it, or when it asks for nothing.
-        val inScope = gates.filter { gate ->
-            val held = gate.gateKeyOrNull()?.let { holdings[it] }
-            held != null && (held.balance.signum() > 0 || held.meets(gate.threshold))
+        val audioDeferred = async {
+            arkiv.listAudioMedia(chains)
+                .onSuccess { reached.set(true) }
+                .onFailure { failureMessage = it.message }
+                .getOrDefault(emptyList())
         }
-
-        val own = async {
-            arkiv.listMediaForOwner(address, PAGE_SIZE, null).onSuccess { reached.set(true) }
+        val ownDeferred = async {
+            arkiv.listMediaForOwner(address, PAGE_SIZE, null)
+                .onSuccess { reached.set(true) }
                 .getOrNull()?.items.orEmpty()
         }
-        val fromGates = inScope.map { gate -> async { listAll(gate).also { if (it.isNotEmpty()) reached.set(true) } } }
-        val items = (own.await() + fromGates.awaitAll().flatten())
+
+        val items = (ownDeferred.await() + audioDeferred.await())
             .filter { it.kind == MediaKind.AUDIO && it.pieceRef != null }
             .distinctBy { it.id }
 
-        if (!reached.get()) return@coroutineScope null
+        if (!reached.get()) {
+            _lastError.value = failureMessage ?: "Couldn't reach Arkiv network."
+            return@coroutineScope null
+        }
 
-        val gate = Semaphore(PRECHECK_PARALLELISM)
+        val gates = items.mapNotNull { it.gate }
+        val holdings = if (gates.isEmpty()) emptyMap() else access.holdings(address, gates, chains)
+
+        val precheckSemaphore = Semaphore(PRECHECK_PARALLELISM)
         val tracks = items.map { item ->
             async {
                 val key = item.gate?.gateKeyOrNull()
-                Track(item, accessFor(item, key?.let { holdings[it] }, gate), key)
+                Track(item, accessFor(item, key?.let { holdings[it] }, precheckSemaphore), key)
             }
         }.awaitAll()
 
         val titles = holdings.mapNotNull { (key, holding) -> holding.symbol?.let { key to it } }.toMap()
-        Library(tracks, titles, System.currentTimeMillis())
+        Library(
+            tracks = tracks,
+            collectionTitles = titles,
+            updatedAtMillis = System.currentTimeMillis(),
+            holdings = holdings,
+        )
     }
 
     private fun checkedChains(): Set<HavenChain> =
         if (chainSettings.includeTestnets.value) HavenChain.entries.toSet() else HavenChain.mainnets.toSet()
-
-    private suspend fun listAll(gate: TokenGate): List<MediaItem> {
-        val out = ArrayList<MediaItem>()
-        var cursor: String? = null
-        var pages = 0
-        do {
-            val page = arkiv.listMediaForCommunity(gate, PAGE_SIZE, cursor).getOrNull() ?: break
-            out += page.items
-            cursor = page.nextCursor
-        } while (cursor != null && ++pages < MAX_PAGES_PER_GATE)
-        return out
-    }
 
     private suspend fun accessFor(item: MediaItem, holding: Holding?, precheckGate: Semaphore): Access {
         val gate = item.gate
@@ -185,6 +177,41 @@ class LibraryRepository @Inject constructor(
         return Access.Open
     }
 
+    /**
+     * Updates a live balance read from the wallet/funding watcher and immediately re-evaluates
+     * track unlock status in memory so tracks unlock the instant tokens arrive.
+     */
+    fun updateHoldings(fresh: Map<String, Holding>) {
+        if (fresh.isEmpty()) return
+        val current = _library.value ?: return
+        val mergedHoldings = current.holdings + fresh
+        val mergedTitles = current.collectionTitles +
+            fresh.mapNotNull { (key, h) -> h.symbol?.let { key to it } }.toMap()
+        val updatedTracks = current.tracks.map { track ->
+            val key = track.collectionKey ?: return@map track
+            val holding = mergedHoldings[key] ?: return@map track
+            val gate = track.item.gate ?: return@map track
+            if (!track.item.isEncrypted) return@map track
+            val nextAccess = when {
+                !holding.meets(gate.threshold) -> Access.NeedsMore(
+                    required = holding.requiredWhole(gate.threshold).stripTrailingZeros(),
+                    held = holding.wholeUnits.stripTrailingZeros(),
+                    symbol = holding.symbol,
+                )
+                track.access is Access.Drip -> track.access
+                else -> Access.Open
+            }
+            if (nextAccess == track.access) track else track.copy(access = nextAccess)
+        }
+        val next = current.copy(
+            tracks = updatedTracks,
+            collectionTitles = mergedTitles,
+            holdings = mergedHoldings,
+        )
+        _library.value = next
+        scope.launch { persistSnapshot(next) }
+    }
+
     /** Called by playback when the canister says otherwise (a drip that fell back, a sold token). */
     fun markLocked(id: String, access: Access) {
         val current = _library.value ?: return
@@ -192,9 +219,19 @@ class LibraryRepository @Inject constructor(
         _library.value = current.copy(tracks = updated)
     }
 
+    private suspend fun persistSnapshot(built: Library) = withContext(Dispatchers.IO) {
+        runCatching {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(LibraryCodec.encode(built))
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
     private companion object {
-        const val PAGE_SIZE = 20
-        const val MAX_PAGES_PER_GATE = 10
+        const val PAGE_SIZE = 50
         const val PRECHECK_PARALLELISM = 3
         const val STALE_AFTER_MILLIS = 5 * 60 * 1000L
     }
