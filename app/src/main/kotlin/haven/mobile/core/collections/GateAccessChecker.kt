@@ -56,11 +56,18 @@ data class Holding(
     val symbol: String?,
 ) {
     /** Threshold in base units; see [requiredUnits]. */
-    fun meets(threshold: Double): Boolean = balance >= requiredUnits(threshold, decimals)
+    fun meets(threshold: Double): Boolean = balance >= requiredUnits(threshold)
 
     /** Whole units held, for display. */
     val wholeUnits: BigDecimal
-        get() = if (decimals == null || decimals == 0) BigDecimal(balance) else BigDecimal(balance).movePointLeft(decimals)
+        get() = unitsOf(balance)
+
+    /** A base-unit amount in whole units — the inverse of what the gate threshold already is. */
+    fun unitsOf(baseUnits: BigInteger): BigDecimal =
+        if (decimals == null || decimals == 0) BigDecimal(baseUnits) else BigDecimal(baseUnits).movePointLeft(decimals)
+
+    /** The gate threshold expressed in whole units — what it asks for, as a person reads it. */
+    fun requiredWhole(threshold: Double): BigDecimal = unitsOf(requiredUnits(threshold))
 }
 
 /** Stable identity for a gate: one chain, one contract. */
@@ -70,13 +77,16 @@ fun gateKey(chain: HavenChain, tokenAddress: String): String =
 fun TokenGate.gateKeyOrNull(): String? = havenChain()?.let { gateKey(it, tokenAddress) }
 
 /**
- * Threshold in base units. A token quotes whole tokens while `balanceOf` answers in base units, so
- * the threshold is scaled by decimals; a collection has none and the threshold is an item count.
+ * Threshold in base units — `gate_threshold` is already stored that way (10000 is 0.01 USDC at
+ * 6 decimals, or an item count for a collection), matching `balanceOf` directly. It is *not*
+ * scaled by decimals again; doing so asks for a millionfold more than the gate does.
+ *
+ * Double can only carry ~2^53 exactly, so very large u256 thresholds round — the same trade the
+ * dapp's `number` threshold makes. `toLong` would saturate past Long.MAX; BigDecimal does not.
  */
-internal fun requiredUnits(threshold: Double, decimals: Int?): BigInteger {
-    val whole = BigInteger.valueOf(threshold.toLong().coerceAtLeast(0))
-    return if (decimals == null || decimals == 0) whole else whole.multiply(BigInteger.TEN.pow(decimals))
-}
+internal fun requiredUnits(threshold: Double): BigInteger =
+    BigDecimal.valueOf(threshold).setScale(0, java.math.RoundingMode.DOWN).toBigInteger()
+        .max(BigInteger.ZERO)
 
 @Singleton
 internal class EvmGateAccessChecker @Inject constructor(

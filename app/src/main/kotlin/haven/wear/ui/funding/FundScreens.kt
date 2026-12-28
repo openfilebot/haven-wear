@@ -40,7 +40,6 @@ import haven.wear.ui.HavenViewModel
 import haven.wear.ui.components.QrCode
 import haven.wear.ui.components.pretty
 import haven.wear.ui.theme.HavenColors
-import java.math.BigDecimal
 
 /** Which token to send — one row per gate Arkiv knows on a readable chain. */
 @Composable
@@ -161,12 +160,12 @@ fun FundScreen(
 private fun progress(deposit: Deposit): String {
     val reading = deposit.reading
     val symbol = reading?.symbol
-    val need = deposit.gate.threshold.let { BigDecimal.valueOf(it) }
+    val need = reading?.requiredWhole(deposit.gate.threshold)
     val held = reading?.wholeUnits
     return when {
         reading == null && deposit.trouble -> "Cannot reach ${deposit.chain?.label}. Still trying."
         reading == null -> "Looking at this wallet…"
-        else -> "Have ${held?.pretty() ?: "0"} of ${need.pretty()} ${symbol.orEmpty()}".trim() +
+        else -> "Have ${held?.pretty() ?: "0"} of ${need?.pretty() ?: "?"} ${symbol.orEmpty()}".trim() +
             ". Watching ${deposit.chain?.label}."
     }
 }

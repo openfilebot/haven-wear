@@ -20,14 +20,14 @@ class DepositTest {
 
     @Test
     fun `erc20 link carries contract network and missing amount`() {
-        // 10 tokens at 18 decimals needed, 3 held → 7e18 base units missing.
+        // gate_threshold is already base units: 10_000_000 is 10 USDC at 6 decimals, 3 held → 7 missing.
         val deposit = Deposit(
-            gate = gate(),
+            gate = gate(threshold = 10_000_000.0),
             owner = owner,
-            reading = Holding(BigInteger("3000000000000000000"), 18, "HVN"),
+            reading = Holding(BigInteger("3000000"), 6, "USDC"),
         )
         assertEquals(
-            "ethereum:$token@8453/transfer?address=$owner&uint256=7000000000000000000",
+            "ethereum:$token@8453/transfer?address=$owner&uint256=7000000",
             deposit.link,
         )
     }
@@ -35,9 +35,9 @@ class DepositTest {
     @Test
     fun `missing never drops below one base unit`() {
         val deposit = Deposit(
-            gate = gate(threshold = 1.0),
+            gate = gate(threshold = 1_000_000.0),
             owner = owner,
-            reading = Holding(BigInteger("1000000000000000000"), 18, "HVN"),
+            reading = Holding(BigInteger("2000000"), 6, "USDC"),
         )
         assertEquals(
             "ethereum:$token@8453/transfer?address=$owner&uint256=1",

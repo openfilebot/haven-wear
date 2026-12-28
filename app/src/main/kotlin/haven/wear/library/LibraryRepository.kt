@@ -171,7 +171,7 @@ class LibraryRepository @Inject constructor(
         // balance decides. An unreadable balance (null) is not a "no": the unlock decides.
         if (holding != null && !holding.meets(gate.threshold)) {
             return Access.NeedsMore(
-                required = BigDecimal.valueOf(gate.threshold).stripTrailingZeros(),
+                required = holding.requiredWhole(gate.threshold).stripTrailingZeros(),
                 held = holding.wholeUnits.stripTrailingZeros(),
                 symbol = holding.symbol,
             )

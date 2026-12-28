@@ -47,9 +47,9 @@ data class Deposit(
 ) {
     val chain: HavenChain? get() = gate.havenChain()
 
-    /** Threshold in base units; null until decimals are known (collections count items instead). */
+    /** Threshold in base units; null until the first successful `balanceOf`. */
     val needed: BigInteger?
-        get() = reading?.let { requiredUnits(gate.threshold, it.decimals) }
+        get() = reading?.let { requiredUnits(gate.threshold) }
 
     val missing: BigInteger?
         get() = needed?.let { (it - (reading?.balance ?: BigInteger.ZERO)).max(BigInteger.ONE) }
@@ -129,8 +129,10 @@ class FundingRepository @Inject constructor(
                     title = symbol ?: shortAddress(gate.tokenAddress),
                     detail = listOfNotNull(
                         chain.label,
-                        "hold ${BigDecimal.valueOf(gate.threshold).stripTrailingZeros().toPlainString()}" +
-                            (symbol?.let { " $it" } ?: ""),
+                        holding?.let {
+                            "hold ${it.requiredWhole(gate.threshold).stripTrailingZeros().toPlainString()}" +
+                                (it.symbol?.let { s -> " $s" } ?: "")
+                        },
                         if (holding?.meets(gate.threshold) == true) "already held" else null,
                     ).joinToString(" · "),
                     gate = gate,
