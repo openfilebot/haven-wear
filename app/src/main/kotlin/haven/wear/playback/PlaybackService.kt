@@ -47,9 +47,37 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private var speakerJob: Job? = null
+    private var speakerApplied: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
+        val player = buildPlayer()
+        speakerApplied = chainSettings.allowWatchSpeaker.value
+
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(openApp)
+            .setCallback(SessionCallback())
+            .build()
+
+        speakerJob = appScope.launch(Dispatchers.Main) {
+            chainSettings.allowWatchSpeaker.collect { allowSpeaker ->
+                if (allowSpeaker != speakerApplied) {
+                    speakerApplied = allowSpeaker
+                    swapPlayer()
+                }
+            }
+        }
+    }
+
+    // Media3 only exposes suppressPlaybackOnUnsuitableOutput on ExoPlayer.Builder, so a
+    // speaker-setting change means building a fresh player and handing it to the session.
+    private fun buildPlayer(): ExoPlayer {
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(ProgressiveMediaSource.Factory(dataSourceFactory))
             .setAudioAttributes(
@@ -64,23 +92,23 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(10_000)
             .build()
         player.addListener(PlayerEvents(player))
+        return player
+    }
 
-        speakerJob = appScope.launch(Dispatchers.Main) {
-            chainSettings.allowWatchSpeaker.collect { allowSpeaker ->
-                player.setSuppressPlaybackOnUnsuitableOutput(!allowSpeaker)
-            }
-        }
+    private fun swapPlayer() {
+        val mediaSession = session ?: return
+        val old = mediaSession.player
+        val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
+        val index = old.currentMediaItemIndex
+        val position = old.currentPosition
+        val playWhenReady = old.playWhenReady
 
-        val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        session = MediaSession.Builder(this, player)
-            .setSessionActivity(openApp)
-            .setCallback(SessionCallback())
-            .build()
+        val fresh = buildPlayer()
+        if (items.isEmpty()) fresh.setMediaItems(items) else fresh.setMediaItems(items, index, position)
+        fresh.playWhenReady = playWhenReady
+        fresh.prepare()
+        mediaSession.setPlayer(fresh)
+        old.release()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

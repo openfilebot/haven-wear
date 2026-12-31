@@ -100,7 +100,7 @@ class LibraryRepositoryTest {
 
     private fun repo(arkiv: ArkivClient): LibraryRepository {
         val prefs = mockk<SharedPreferences>()
-        every { prefs.getBoolean("include_testnets", true) } returns true
+        every { prefs.getBoolean(any(), any()) } returns true
         val editor = mockk<SharedPreferences.Editor>()
         every { editor.putBoolean(any(), any()) } returns editor
         every { editor.apply() } returns Unit
