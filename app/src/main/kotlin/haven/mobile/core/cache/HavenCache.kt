@@ -3,10 +3,16 @@ package haven.mobile.core.cache
 import cloud.filecoin.foc.cache.FocChain
 import cloud.filecoin.foc.cache.PieceRef
 import cloud.filecoin.foc.cache.PieceTransform
+import cloud.filecoin.foc.cache.RawContentReader
+import cloud.filecoin.foc.cache.RawContentRef
+import cloud.filecoin.foc.cache.RetrievalPolicy
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 interface HavenCache {
+    suspend fun knownContent(piece: PieceRef): RawContentRef?
+    suspend fun openVerifiedContent(ref: RawContentRef, policy: RetrievalPolicy): RawContentReader
+
     /**
      * Best-effort pre-fill of the on-chain SP registry for [chains], at session start, so the
      * first piece miss is not the call that pays for the registry read. Default no-op for fakes.

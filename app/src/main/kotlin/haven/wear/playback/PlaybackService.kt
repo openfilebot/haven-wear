@@ -14,7 +14,13 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.wear.tiles.TileService
-import com.google.common.util.concurrent.Futures
+import cloud.filecoin.foc.cache.RetrievalPolicy
+import com.google.common.util.concurrent.SettableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import haven.wear.library.Library
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.SupervisorJob
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import haven.mobile.core.domain.error.HavenError
@@ -45,6 +51,7 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var chainSettings: ChainSettings
     @Inject @AppScope lateinit var appScope: CoroutineScope
 
+    private val resolutionJob = SupervisorJob()
     private var session: MediaSession? = null
     private var speakerJob: Job? = null
     private var speakerApplied: Boolean? = null
@@ -119,6 +126,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        resolutionJob.cancel()
         speakerJob?.cancel()
         speakerJob = null
         saveQueue()
@@ -151,12 +159,20 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             saveQueue()
-            // Decrypt the next few songs onto the watch before they're needed.
-            val next = (1..PREFETCH_AHEAD).mapNotNull { offset ->
-                val index = player.currentMediaItemIndex + offset
-                if (index < player.mediaItemCount) library.track(player.getMediaItemAt(index).mediaId)?.item else null
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (session?.player !== player || !events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                )
+            ) return
+            val current = player.currentMediaItem?.let { library.track(it.mediaId)?.item }
+            val index = player.nextMediaItemIndex
+            val next = if (index == C.INDEX_UNSET) null else {
+                library.track(player.getMediaItemAt(index).mediaId)?.takeIf { it.isPlayable }?.item
             }
-            files.prefetch(next)
+            files.prefetch(current, next, RetrievalPolicy.LocalFirst)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -182,6 +198,24 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** Cold-start controllers wait for the on-disk snapshot, never a catalog request. */
+    private fun <T> withLibrary(resolve: (Library) -> T): ListenableFuture<T> {
+        val result = SettableFuture.create<T>()
+        val work = appScope.launch(resolutionJob + Dispatchers.Main.immediate) {
+            try {
+                result.set(resolve(library.library.filterNotNull().first()))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                result.cancel(false)
+                throw e
+            } catch (e: Exception) {
+                result.setException(e)
+            }
+        }
+        work.invokeOnCompletion { if (it != null) result.cancel(false) }
+        result.addListener({ if (result.isCancelled) work.cancel() }, MoreExecutors.directExecutor())
+        return result
+    }
+
     private inner class SessionCallback : MediaSession.Callback {
 
         override fun onAddMediaItems(
@@ -189,25 +223,19 @@ class PlaybackService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> =
-            Futures.immediateFuture(MediaItems.resolve(mediaItems, library.library.value).toMutableList())
+            withLibrary { MediaItems.resolve(mediaItems, it).toMutableList() }
 
         /** "Resume" from the system media controls after the process was gone. */
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val saved = lastPlayed.read()
-            val items = saved?.queue.orEmpty().map { MediaItem.Builder().setMediaId(it).build() }
-            val resolved = MediaItems.resolve(items, library.library.value)
-            if (saved == null || resolved.isEmpty()) {
-                return Futures.immediateFailedFuture(UnsupportedOperationException("nothing to resume"))
-            }
-            val index = saved.index.coerceIn(0, resolved.lastIndex)
-            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(resolved, index, saved.positionMs))
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = withLibrary { snapshot ->
+            val saved = lastPlayed.read() ?: throw UnsupportedOperationException("Nothing to resume")
+            val (resolved, index) = resolveSavedQueue(saved.queue, saved.index) { id ->
+                snapshot.track(id)?.takeIf { it.isPlayable }?.let { MediaItems.from(it, snapshot) }
+            } ?: throw UnsupportedOperationException("Saved track is unavailable")
+            MediaSession.MediaItemsWithStartPosition(resolved, index, saved.positionMs.coerceAtLeast(0L))
         }
     }
 
-    private companion object {
-        const val PREFETCH_AHEAD = 3
-    }
 }

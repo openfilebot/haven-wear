@@ -5,6 +5,9 @@ import cloud.filecoin.foc.cache.AutoQuota
 import cloud.filecoin.foc.cache.Config
 import cloud.filecoin.foc.cache.FocChain
 import cloud.filecoin.foc.cache.PieceTransform
+import cloud.filecoin.foc.cache.RawContentReader
+import cloud.filecoin.foc.cache.RawContentRef
+import cloud.filecoin.foc.cache.RetrievalPolicy
 import cloud.filecoin.foc.cache.FocCache
 import cloud.filecoin.foc.cache.PieceRef
 import cloud.filecoin.foc.cache.PieceVerificationMode
@@ -41,9 +44,8 @@ import javax.inject.Singleton
  * IPFS-only refs retrieve without a commitment check (HTTP/range/length checks still apply).
  * Nothing verifies in this layer itself.
  */
-// haven-wear: foc is the watch's music library. Gated tracks are stored decrypted (a PieceTransform
-// on first fetch), open tracks as retrieved. It lives in filesDir so the OS never purges music, and
-// sizes itself from free space (foc AutoQuota) — nobody manages storage.
+// Wear stores original pieces in filesDir with AutoQuota. Playback decrypts outside the
+// piece store. Legacy transformed files are not proof that the original piece is present.
 @Singleton
 class HavenCacheImpl @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -51,6 +53,29 @@ class HavenCacheImpl @Inject constructor(
     private val defaults: CacheConfig,
     private val settings: CacheSettingsSource,
 ) : HavenCache {
+    override suspend fun knownContent(piece: PieceRef): RawContentRef? =
+        RawIdentityStore(requireFocCache().config.cacheDir).lookup(piece)
+
+    override suspend fun openVerifiedContent(ref: RawContentRef, policy: RetrievalPolicy): RawContentReader {
+        val cache = requireFocCache()
+        // No gateway until the binding supports sockets scoped to a validated Android Network.
+        val reader = cache.openRawContent(ref, policy)
+        try {
+            // With no gateway, a nonempty read verifies the whole CAR, not a provisional range.
+            require(ref.logicalSize > 0 && ref.carPiece != null)
+            reader.readAt(0, 1)
+            try {
+                RawIdentityStore(cache.config.cacheDir).rememberVerified(ref)
+            } catch (_: java.io.IOException) {
+                Timber.w("Playback identity could not be saved")
+            }
+            return reader
+        } catch (failure: Throwable) {
+            reader.close()
+            throw failure
+        }
+    }
+
 
     /** What the live instance was built for. A change in any field means it has to be rebuilt. */
     private data class CacheKey(

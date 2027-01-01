@@ -2,7 +2,8 @@ package haven.wear.playback
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
-import cloud.filecoin.foc.cache.PieceTransform
+import cloud.filecoin.foc.cache.RawContentRef
+import cloud.filecoin.foc.cache.RetrievalPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ic.kotlin.crypto.fee.Fee
 import dev.ic.kotlin.crypto.fee.FeeRangeSource
@@ -24,8 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.Closeable
@@ -73,8 +73,25 @@ class TrackFiles @Inject constructor(
     /** Fallback directory for non-seekable (Scheme 1) decrypted tracks. */
     private val stagedDir = File(context.cacheDir, "staged").apply { mkdirs() }
 
-    /** Live streaming sessions by track id; reused across ExoPlayer seek open/close cycles. */
-    private val streamingSessions = ConcurrentHashMap<String, StreamingSession>()
+    private data class Request(
+        val read: QueueRead,
+        val gate: haven.mobile.core.domain.TokenGate?,
+        val seal: haven.mobile.core.domain.GateMetadata?,
+        val encrypted: Boolean,
+        val generation: Long,
+    )
+
+    private data class Active(val request: Request, val session: StreamingSession)
+
+    private val streamingSessions = mutableMapOf<String, Active>()
+    private var generation = 0L
+
+    private fun checkRequest(request: Request) {
+        val expired = synchronized(streamingSessions) { request.generation != generation }
+        if (expired || request.read.wallet != wallet.address.value) {
+            throw CancellationException("Playback request expired")
+        }
+    }
 
     /** Parsed ID3 chapters per track id, populated directly from the decrypted stream prefix. */
     private val _chaptersByTrack = MutableStateFlow<Map<String, List<AudioChapter>>>(emptyMap())
@@ -83,8 +100,7 @@ class TrackFiles @Inject constructor(
     /** Tracks whose ID3 metadata probe has already been launched. */
     private val probedTracks = ConcurrentHashMap.newKeySet<String>()
 
-    /** One background fetch at a time: prefetch must never compete with the track that's playing. */
-    private val prefetchPermit = Semaphore(1)
+    private val queue = QueuePrefetch(scope + Dispatchers.IO, cache) { wallet.address.value }
 
     fun artFile(pieceCid: String): File = File(artDir, "$pieceCid.jpg")
 
@@ -94,13 +110,21 @@ class TrackFiles @Inject constructor(
      * ExoPlayer's seek `close()`/`open()` cycles cost no re-fetch, re-parse, or re-unwrap.
      */
     suspend fun prepareStreaming(item: MediaItem): StreamingPreparation = withContext(Dispatchers.IO) {
+        val policy = RetrievalPolicy.LocalFirst
         val piece = item.pieceRef ?: throw HavenError.CacheMiss("This track has no stored content.")
-        streamingSessions[item.id]
-            ?.takeIf { it.pieceCid == piece.pieceCid && !it.isClosed }
-            ?.let {
-                probeSessionMetadataAsync(item, it)
-                return@withContext preparationFor(it, item.isEncrypted)
-            }
+        val address = wallet.address.value ?: throw HavenError.WalletNotConnected("No wallet connected")
+        val request = Request(
+            QueueRead(address, piece, policy), item.gate, item.encryptionMetadata,
+            item.isEncrypted, synchronized(streamingSessions) { generation },
+        )
+        val existing = synchronized(streamingSessions) {
+            checkRequest(request)
+            streamingSessions[item.id]?.takeIf { it.request == request }?.session
+        }
+        if (existing != null && !existing.isClosed) {
+            probeSessionMetadataAsync(item, existing)
+            return@withContext preparationFor(existing, item.isEncrypted)
+        }
 
         // Acquire and verify the decryption key BEFORE downloading the piece so an
         // unauthorized or unavailable gate fails fast without wasting watch bandwidth.
@@ -110,71 +134,105 @@ class TrackFiles @Inject constructor(
             null
         }
 
+        checkRequest(request)
+        cache.knownContent(piece)?.let { known ->
+            return@withContext prepareRaw(item, known, contentKey, request)
+        }
+
         // Seekable streaming first for not-yet-cached pieces: foc's demand-prioritized
         // transfer serves the head, trailing index, and playhead on demand while the rest
         // downloads and verifies in the background.
         if (!cache.exists(piece.pieceCid)) {
-            trySeekableStreaming(item, piece.pieceCid, contentKey)?.let { return@withContext it }
+            checkRequest(request)
+            trySeekableStreaming(item, request, contentKey)?.let { return@withContext it }
         }
 
         // Already cached whole (or seekable streaming unavailable): open the raw cached piece
         // with CarFeeRangeSource so Scheme 2 tracks still play directly with O(1) seeking.
+        checkRequest(request)
         val rawFile = cache.file(piece).getOrThrow()
+        checkRequest(request)
+        val indexed = CarFeeRangeSource(rawFile)
+        val candidate = try {
+            indexed.singleRawCandidate(piece)
+        } catch (e: Exception) {
+            indexed.close()
+            throw e
+        }
+        if (candidate != null) {
+            indexed.close()
+            return@withContext prepareRaw(item, candidate, contentKey, request)
+        }
         runCatching {
-            sessionPreparation(item, piece.pieceCid, contentKey, CarFeeRangeSource(rawFile), pieceSource = null)
+            sessionPreparation(item, request, contentKey, indexed, pieceSource = null)
         }.getOrElse { err ->
-            Timber.i("Progressive FEE playback unavailable for %s, falling back to file: %s", item.id, err.message)
+            if (err is CancellationException || err is java.io.InterruptedIOException || err !is Exception) throw err
+            Timber.i("Progressive FEE playback unavailable for %s", item.id)
             if (!item.isEncrypted) {
                 probeFileMetadataAsync(item, rawFile)
                 StreamingPreparation.PlayFile(rawFile)
             } else {
-                val staged = decryptToStagedFile(item, piece.pieceCid, rawFile, requireNotNull(contentKey))
+                val staged = decryptToStagedFile(piece.pieceCid, rawFile, requireNotNull(contentKey))
+                checkRequest(request)
                 probeFileMetadataAsync(item, staged)
                 StreamingPreparation.PlayFile(staged)
             }
         }
     }
 
-    /** The playable file for [item], fetching and (for gated tracks) decrypting it first if needed. */
-    suspend fun file(item: MediaItem): File = withContext(Dispatchers.IO) {
-        val piece = item.pieceRef ?: throw HavenError.CacheMiss("This track has no stored content.")
-        val transform = if (item.isEncrypted && !cache.exists(piece.pieceCid)) {
-            val key = havenAol.decrypt(item, wallet).getOrThrow()
-            decryptOnce(key)
-        } else {
-            null
+    private suspend fun prepareRaw(
+        item: MediaItem,
+        ref: RawContentRef,
+        contentKey: ByteArray?,
+        request: Request,
+    ): StreamingPreparation {
+        checkRequest(request)
+        require(ref.carPiece == request.read.piece)
+        val pieceCid = request.read.piece.pieceCid
+        val prepared = queue.take(request.read, ref)
+        val verified = DeviceRawSource(prepared ?: run {
+            checkRequest(request)
+            cache.openVerifiedContent(ref, request.read.policy)
+        })
+        try {
+            checkRequest(request)
+            val envelope = if (item.isEncrypted) Fee.readEnvelope(verified) else null
+            if (envelope != null && (envelope.alg != Fee.ALG_STREAM || envelope.plaintextLengthLong == null)) {
+                val staged = decryptToStagedFile(pieceCid, null, requireNotNull(contentKey), verified)
+                verified.close()
+                checkRequest(request)
+                probeFileMetadataAsync(item, staged)
+                return StreamingPreparation.PlayFile(staged)
+            }
+        } catch (failure: Throwable) {
+            verified.close()
+            throw failure
         }
-        val file = cache.file(piece, transform).getOrThrow()
-        if (!artFile(piece.pieceCid).isFile) saveCover(item, file)
-        file
+        return sessionPreparation(item, request, contentKey, verified, null)
     }
 
-    /** Gets the next few queued tracks onto the watch before they're needed. */
-    fun prefetch(items: List<MediaItem>) {
-        items.forEach { item ->
-            scope.launch {
-                val piece = item.pieceRef ?: return@launch
-                if (cache.exists(piece.pieceCid)) return@launch
-                prefetchPermit.withPermit {
-                    runCatching {
-                        // Verify gate access before prefetching gated tracks.
-                        if (item.isEncrypted) havenAol.decrypt(item, wallet).getOrThrow()
-                        cache.fetch(piece).getOrThrow()
-                    }
-                }
-            }
+    /** Only foreground preparation may unlock content. Queue work holds ciphertext alone. */
+    fun prefetch(current: MediaItem?, next: MediaItem?, policy: RetrievalPolicy) {
+        val address = wallet.address.value
+        fun key(item: MediaItem?) = item?.pieceRef?.let { piece ->
+            address?.let { QueueRead(it, piece, policy) }
         }
+        queue.update(key(current), key(next))
     }
 
     /** Closes and forgets the active streaming session for [trackId], if any. */
     fun forget(trackId: String) {
-        streamingSessions.remove(trackId)?.let { runCatching { it.close() } }
+        val old = synchronized(streamingSessions) { streamingSessions.remove(trackId) }
+        old?.session?.let { runCatching { it.close() } }
     }
 
     /** Closes all active streaming sessions (e.g. when PlaybackService is destroyed). */
     fun closeSessions() {
-        val sessions = streamingSessions.values.toList()
-        streamingSessions.clear()
+        queue.update(null, null)
+        val sessions = synchronized(streamingSessions) {
+            generation++
+            streamingSessions.values.map { it.session }.also { streamingSessions.clear() }
+        }
         sessions.forEach { runCatching { it.close() } }
     }
 
@@ -190,32 +248,38 @@ class TrackFiles @Inject constructor(
 
     private suspend fun trySeekableStreaming(
         item: MediaItem,
-        pieceCid: String,
+        request: Request,
         contentKey: ByteArray?,
     ): StreamingPreparation? {
         val piece = item.pieceRef ?: return null
-        val pieceSource = runCatching { cache.openSeekablePiece(piece) }.getOrNull() ?: return null
+        val pieceSource = try {
+            cache.openSeekablePiece(piece)
+        } catch (e: Exception) {
+            if (e is CancellationException || e is java.io.InterruptedIOException) throw e
+            null
+        } ?: return null
         val source = ProgressiveCarFeeRangeSource(pieceSource)
         return try {
-            sessionPreparation(item, pieceCid, contentKey, source, pieceSource = pieceSource)
+            sessionPreparation(item, request, contentKey, source, pieceSource = pieceSource)
         } catch (e: CancellationException) {
-            runCatching { source.close() }
             throw e
         } catch (e: Exception) {
-            Timber.i("Seekable streaming unavailable for %s, fetching whole piece: %s", item.id, e.message)
-            runCatching { source.close() }
+            if (e is java.io.InterruptedIOException) throw e
+            Timber.i("Seekable streaming unavailable for %s", item.id)
             null
         }
     }
 
     private fun sessionPreparation(
         item: MediaItem,
-        pieceCid: String,
+        request: Request,
         contentKey: ByteArray?,
         source: FeeRangeSource,
         pieceSource: PieceByteSource?,
     ): StreamingPreparation {
         try {
+            checkRequest(request)
+            val pieceCid = request.read.piece.pieceCid
             val session = if (item.isEncrypted) {
                 val key = contentKey ?: throw IllegalStateException("encrypted piece without a key")
                 val env = Fee.readEnvelope(source)
@@ -244,11 +308,28 @@ class TrackFiles @Inject constructor(
                     pieceSource = pieceSource,
                 )
             }
-            val existing = streamingSessions.putIfAbsent(item.id, session)
-            if (existing != null) {
+            var retired: StreamingSession? = null
+            val selected = synchronized(streamingSessions) {
+                try {
+                    checkRequest(request)
+                } catch (e: CancellationException) {
+                    session.cek?.fill(0)
+                    throw e
+                }
+                val previous = streamingSessions[item.id]
+                if (previous != null && previous.request == request && !previous.session.isClosed) {
+                    previous.session
+                } else {
+                    retired = previous?.session
+                    streamingSessions[item.id] = Active(request, session)
+                    session
+                }
+            }
+            retired?.let { runCatching { it.close() } }
+            if (selected !== session) {
                 session.close()
-                probeSessionMetadataAsync(item, existing)
-                return preparationFor(existing, item.isEncrypted)
+                probeSessionMetadataAsync(item, selected)
+                return preparationFor(selected, item.isEncrypted)
             }
             probeSessionMetadataAsync(item, session)
             return preparationFor(session, item.isEncrypted)
@@ -316,22 +397,25 @@ class TrackFiles @Inject constructor(
         }
     }
 
-    /**
-     * Fallback for non-seekable (Scheme 1) FEE blobs or legacy already-decrypted files
-     * left in foc by older builds.
-     */
+    /** Stage non-seekable audio separately; never replace a cached piece with plaintext. */
     private suspend fun decryptToStagedFile(
-        item: MediaItem,
         pieceCid: String,
-        rawFile: File,
+        rawFile: File?,
         key: ByteArray,
+        verified: DeviceRawSource? = null,
     ): File {
         val out = File(stagedDir, "$pieceCid.bin")
-        if (out.isFile && out.length() > 0) return out
-        val tmp = File(stagedDir, "$pieceCid.bin.tmp")
+        val tmp = File.createTempFile("track-", ".tmp", stagedDir)
         return try {
-            val ciphertext = flow {
-                rawFile.inputStream().use { input ->
+            val ciphertext = if (verified != null) flow {
+                var offset = 0L
+                while (offset < verified.sizeLong()) {
+                    val count = minOf(CHUNK.toLong(), verified.sizeLong() - offset).toInt()
+                    emit(verified.readAt(offset, count))
+                    offset += count
+                }
+            } else flow {
+                requireNotNull(rawFile).inputStream().use { input ->
                     val buf = ByteArray(CHUNK)
                     while (true) {
                         val n = input.read(buf)
@@ -339,10 +423,10 @@ class TrackFiles @Inject constructor(
                         emit(buf.copyOf(n))
                     }
                 }
-            }
+            }.stripCarContainer()
             var written = 0L
             tmp.outputStream().use { output ->
-                cipher.decryptStream(key, ciphertext.stripCarContainer(), null).collect { chunk ->
+                cipher.decryptStream(key, ciphertext, null).collect { chunk ->
                     written += chunk.size
                     if (written > MAX_TRACK_BYTES) {
                         throw HavenError.PlaybackStreamError("This track is too large for a watch.")
@@ -351,36 +435,12 @@ class TrackFiles @Inject constructor(
                 }
             }
             if (!tmp.renameTo(out)) {
-                tmp.copyTo(out, overwrite = true)
-                tmp.delete()
+                throw java.io.IOException("Cannot publish decrypted track")
             }
             out
-        } catch (e: HavenError.PlaybackDecryptFailed) {
-            tmp.delete()
-            // Legacy builds stored decrypted audio directly in foc; if rawFile is not a valid
-            // FEE envelope, let ExoPlayer try playing it directly.
-            Timber.w(e, "Staged FEE decrypt failed for %s; falling back to cached file", item.id)
-            rawFile
         } catch (e: Exception) {
             tmp.delete()
             throw e
-        }
-    }
-
-    private fun decryptOnce(key: ByteArray) = PieceTransform { _, input, output ->
-        val ciphertext = flow {
-            val buf = ByteArray(CHUNK)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                emit(buf.copyOf(n))
-            }
-        }
-        var written = 0L
-        cipher.decryptStream(key, ciphertext.stripCarContainer(), null).collect { chunk ->
-            written += chunk.size
-            if (written > MAX_TRACK_BYTES) throw HavenError.PlaybackStreamError("This track is too large for a watch.")
-            output.write(chunk)
         }
     }
 

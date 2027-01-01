@@ -1,6 +1,8 @@
 package haven.wear.playback
 
 import androidx.media3.common.C
+import cloud.filecoin.foc.cache.RetrievalPolicy
+import haven.mobile.core.cache.RawIdentityStore
 import dev.ic.kotlin.cbor.CborEncoder
 import dev.ic.kotlin.cbor.CborValue
 import dev.ic.kotlin.crypto.fee.Fee
@@ -104,6 +106,47 @@ class FeeDataSourceTest {
         wrong.close()
     }
 
+    @Test
+    fun `invalid seeks never wrap and end reads are clipped`() {
+        val ds = dataSourceFor(writeCar(buildBlob(), splitAt = 777, withDagPb = false))
+        assertThrows(IOException::class.java) { ds.begin(Long.MAX_VALUE, 1) }
+        assertThrows(IOException::class.java) { ds.begin(-1, 1) }
+        assertEquals(1L, ds.begin(9999, Long.MAX_VALUE))
+        val last = ByteArray(1)
+        assertEquals(1, ds.read(last, 0, 1))
+        assertEquals(plaintext.last(), last.first())
+        ds.close()
+    }
+
+    @Test
+    fun `tampered final tag releases no failed chunk bytes`() {
+        val blob = buildBlob()
+        blob[blob.lastIndex] = (blob.last().toInt() xor 1).toByte()
+        val ds = dataSourceFor(writeCar(blob, splitAt = 777, withDagPb = false))
+        ds.begin(9000, 16)
+        val target = ByteArray(16) { 42 }
+        assertThrows(IOException::class.java) { ds.read(target, 0, target.size) }
+        assertArrayEquals(ByteArray(16) { 42 }, target)
+        ds.close()
+    }
+
+    @Test
+    fun `retirement preserves outstanding readers and clears the key on final release`() {
+        val source = CarFeeRangeSource(writeCar(buildBlob(), splitAt = 777, withDagPb = false))
+        val key = cek.copyOf()
+        val session = StreamingSession("track", "piece", source, Fee.readEnvelope(source), key, 10000)
+        session.acquire()
+        session.acquire()
+        session.close()
+        assertThrows(IOException::class.java) { session.acquire() }
+        session.release()
+        assertArrayEquals(cek, key)
+        assertEquals(1, source.readAt(0, 1).size)
+        session.release()
+        session.close()
+        assertArrayEquals(ByteArray(32), key)
+    }
+
     private fun dataSourceFor(file: File) = FeeDataSource(
         source = CarFeeRangeSource(file),
         key = kek.copyOf(),
@@ -117,6 +160,84 @@ class FeeDataSourceTest {
         } finally {
             close()
         }
+
+    @Test
+    fun `resume follows the saved occurrence and never transfers its position to another track`() {
+        val ids = listOf("gone", "track", "other", "track")
+        fun resolve(id: String) = id.takeUnless { it == "gone" }
+        assertEquals(listOf("track", "other", "track") to 2, resolveSavedQueue(ids, 3, ::resolve))
+        assertEquals(null, resolveSavedQueue(ids, 0, ::resolve))
+        assertEquals(null, resolveSavedQueue(ids, 4, ::resolve))
+    }
+
+    @Test
+    fun `verified device CAR feeds authenticated seeks without another provider call`() = kotlinx.coroutines.runBlocking {
+        val blob = buildBlob()
+        val root = cid(RAW_CODEC, blob)
+        val header = CborEncoder.encode(CborValue.CborMap(linkedMapOf(
+            CborValue.CborTextString("roots") to CborValue.CborArray(listOf(
+                CborValue.CborTag(42L, CborValue.CborByteString(byteArrayOf(0) + root)),
+            )),
+            CborValue.CborTextString("version") to CborValue.CborUnsigned(1L),
+        )))
+        val car = varint(header.size.toLong()) + header + varint((root.size + blob.size).toLong()) + root + blob
+        val piece = cloud.filecoin.foc.cache.PieceRef(
+            cloud.filecoin.foc.cache.PieceCidVerifier.computePieceCidV2(car), car.size.toLong(), emptyList(),
+        )
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val cache = CacheFixture.create(
+            cloud.filecoin.foc.cache.Config(cacheDir = tempDir, quotaBytes = 1L shl 20, enableProviderLookup = false),
+            object : cloud.filecoin.foc.cache.Retriever {
+                override suspend fun fetch(ref: cloud.filecoin.foc.cache.PieceRef): ByteArray {
+                    calls.incrementAndGet()
+                    return car
+                }
+            },
+        )
+        try {
+            val file = cache.file(piece)
+            assertEquals(1, calls.get())
+            val ref = CarFeeRangeSource(file).use { requireNotNull(it.singleRawCandidate(piece)) }
+            assertEquals(blob.size.toLong(), ref.logicalSize)
+            val policy = cloud.filecoin.foc.cache.RetrievalPolicy.DeviceOnly
+            val source = DeviceRawSource(cache.openRawContent(ref, policy))
+            val ds = FeeDataSource(source, kek.copyOf(), true, plaintext.size.toLong())
+            ds.begin(4089, 30)
+            val bytes = ByteArray(30)
+            assertEquals(7, ds.read(bytes, 0, 30))
+            assertEquals(23, ds.read(bytes, 7, 23))
+            assertArrayEquals(plaintext.copyOfRange(4089, 4119), bytes)
+            ds.close()
+            assertEquals(1, calls.get())
+            RawIdentityStore(tempDir).rememberVerified(ref)
+            val restored = requireNotNull(RawIdentityStore(tempDir).lookup(piece))
+            assertEquals(ref, restored)
+            for (intent in listOf(RetrievalPolicy.LocalFirst, RetrievalPolicy.LocalOnly)) {
+                cache.openRawContent(restored, intent).use {
+                    assertArrayEquals(blob.copyOfRange(17, 33), it.readAt(17, 16))
+                }
+                assertEquals(1, calls.get())
+            }
+            cache.openRawContent(restored, RetrievalPolicy.RemoteOnly).use {
+                assertArrayEquals(blob.copyOfRange(17, 33), it.readAt(17, 16))
+            }
+            assertEquals(2, calls.get())
+            file.writeBytes(car.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() })
+            DeviceRawSource(cache.openRawContent(ref, policy)).use {
+                assertThrows(IOException::class.java) { it.readAt(0, 1) }
+            }
+            DeviceRawSource(cache.openRawContent(restored, RetrievalPolicy.LocalOnly)).use {
+                assertThrows(IOException::class.java) { it.readAt(0, 1) }
+            }
+            assertEquals(2, calls.get())
+            cache.openRawContent(restored, RetrievalPolicy.LocalFirst).use {
+                assertArrayEquals(blob.copyOfRange(17, 33), it.readAt(17, 16))
+            }
+            assertEquals(3, calls.get())
+        } finally {
+            cache.close()
+        }
+    }
 
     // ---- CAR wrapper ----
 

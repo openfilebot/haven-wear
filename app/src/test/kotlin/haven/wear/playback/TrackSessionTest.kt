@@ -1,0 +1,106 @@
+package haven.wear.playback
+
+import android.content.Context
+import cloud.filecoin.foc.cache.FblCids
+import cloud.filecoin.foc.cache.PieceRef
+import cloud.filecoin.foc.cache.RawContentReader
+import cloud.filecoin.foc.cache.RawContentRef
+import cloud.filecoin.foc.cache.RetrievalPolicy
+import haven.mobile.core.cache.HavenCache
+import haven.mobile.core.domain.MediaItem
+import haven.mobile.core.domain.TokenGate
+import haven.mobile.core.wallet.WalletSession
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+class TrackSessionTest {
+    @TempDir lateinit var dir: File
+    private val address = MutableStateFlow<String?>("first")
+    private val cache = mockk<HavenCache>()
+    private val piece = PieceRef("synthetic-piece", 100, emptyList())
+    private val ref = RawContentRef(FblCids.encode(byteArrayOf(1, 0x55, 0x12, 32) + ByteArray(32)), 12, piece)
+    private val track = mockk<MediaItem> {
+        every { id } returns "synthetic"
+        every { pieceRef } returns piece
+        every { isEncrypted } returns false
+        every { gate } returns null
+        every { encryptionMetadata } returns null
+    }
+
+    private fun reader() = mockk<RawContentReader> {
+        every { length } returns 12L
+        every { close() } returns Unit
+    }
+
+    private fun files(): TrackFiles {
+        val context = mockk<Context> {
+            every { filesDir } returns dir
+            every { cacheDir } returns dir
+        }
+        val session = mockk<WalletSession> { every { address } returns this@TrackSessionTest.address }
+        coEvery { cache.knownContent(piece) } returns ref
+        // Isolate foreground session ownership from asynchronous artwork probing.
+        val background = CoroutineScope(Job().apply { cancel() })
+        return TrackFiles(context, mockk(), session, cache, mockk(), mockk(), background)
+    }
+
+    @Test fun `seeks reuse a session only while wallet and gate match`() = runBlocking {
+        val files = files()
+        val readers = listOf(reader(), reader(), reader())
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) } returnsMany readers
+        suspend fun open() = (files.prepareStreaming(track) as TrackFiles.StreamingPreparation.PlainStream).session
+        val first = open()
+        assertSame(first, open())
+        address.value = "second"
+        val second = open()
+        assertNotSame(first, second)
+        assertTrue(first.isClosed)
+        every { track.gate } returns TokenGate("BaseMainnet", "0x" + "aa".repeat(20), 1.0)
+        val third = open()
+        assertNotSame(second, third)
+        assertTrue(second.isClosed)
+        files.closeSessions()
+        assertTrue(third.isClosed)
+        coVerify(exactly = 3) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) }
+        readers.forEach { reader -> verify(exactly = 1) { reader.close() } }
+    }
+
+    @Test fun `late reader after service shutdown is closed and never published`() = runBlocking {
+        val files = files()
+        val pending = reader()
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) } coAnswers {
+            started.complete(Unit)
+            finish.await()
+            pending
+        }
+        withTimeout(5000) {
+            val open = async { runCatching { files.prepareStreaming(track) } }
+            started.await()
+            files.closeSessions()
+            finish.complete(Unit)
+            assertTrue(open.await().exceptionOrNull() is CancellationException)
+        }
+        verify(exactly = 1) { pending.close() }
+        coVerify(exactly = 0) { cache.openSeekablePiece(any()) }
+        coVerify(exactly = 0) { cache.file(any(), any()) }
+    }
+}

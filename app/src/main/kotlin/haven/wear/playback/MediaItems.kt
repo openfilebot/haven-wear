@@ -39,7 +39,19 @@ object MediaItems {
      */
     fun resolve(items: List<MediaItem>, library: Library?): List<MediaItem> =
         items.mapNotNull { item ->
-            if (item.localConfiguration != null) item
-            else library?.track(item.mediaId)?.takeIf { it.isPlayable }?.let { from(it, library) }
+            // Never treat a controller-supplied URI as permission to bypass logical resolution.
+            library?.track(item.mediaId)?.takeIf { it.isPlayable }?.let { from(it, library) }
         }
+}
+
+/** Preserve the saved occurrence, including duplicate tracks and gaps before the playhead. */
+internal fun <T : Any> resolveSavedQueue(ids: List<String>, index: Int, resolve: (String) -> T?): Pair<List<T>, Int>? {
+    val queue = mutableListOf<T>()
+    var current = -1
+    ids.forEachIndexed { original, id ->
+        val item = resolve(id) ?: return@forEachIndexed
+        if (original == index) current = queue.size
+        queue.add(item)
+    }
+    return if (current < 0) null else queue to current
 }

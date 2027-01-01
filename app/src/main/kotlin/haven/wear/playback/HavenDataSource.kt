@@ -51,15 +51,26 @@ private class FeeAwareDataSource(
     private var uri: Uri? = null
     private var session: StreamingSession? = null
 
+    private var started = false
+
     override fun open(dataSpec: DataSpec): Long {
+        check(inner == null)
+        try {
+            return openDelegate(dataSpec)
+        } catch (failure: Throwable) {
+            runCatching { close() }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
+    }
+
+    private fun openDelegate(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         uri = dataSpec.uri
         val id = HavenDataSource.trackId(dataSpec.uri)
         val delegate: DataSource
         val delegateSpec: DataSpec
         if (id == null) {
-            delegate = FileDataSource()
-            delegateSpec = dataSpec
+            throw IOException("Unknown track identity")
         } else {
             val track = library.track(id)
                 ?: throw TrackUnavailableException(HavenError.CacheMiss("This track is no longer in the library."))
@@ -72,6 +83,10 @@ private class FeeAwareDataSource(
                 throw InterruptedIOException("cancelled")
             } catch (e: CancellationException) {
                 throw InterruptedIOException("cancelled")
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (e: Exception) {
+                throw TrackUnavailableException(HavenError.CacheMiss("Track unavailable. Try again.", e))
             }
             when (preparation) {
                 is TrackFiles.StreamingPreparation.PlayFile -> {
@@ -106,6 +121,7 @@ private class FeeAwareDataSource(
         }
         inner = delegate
         val length = delegate.open(delegateSpec)
+        started = true
         transferStarted(dataSpec)
         return length
     }
@@ -124,9 +140,16 @@ private class FeeAwareDataSource(
             inner?.close()
         } finally {
             inner = null
-            session?.release()
+            val borrowed = session
             session = null
-            transferEnded()
+            try {
+                borrowed?.release()
+            } finally {
+                if (started) {
+                    started = false
+                    transferEnded()
+                }
+            }
         }
     }
 }
