@@ -55,16 +55,27 @@ class TrackSessionTest {
             every { cacheDir } returns dir
         }
         val session = mockk<WalletSession> { every { address } returns this@TrackSessionTest.address }
+        coEvery { cache.exists(piece.pieceCid) } returns true
         coEvery { cache.knownContent(piece) } returns ref
         // Isolate foreground session ownership from asynchronous artwork probing.
         val background = CoroutineScope(Job().apply { cancel() })
         return TrackFiles(context, mockk(), session, cache, mockk(), mockk(), background)
     }
 
+    @Test fun clearMissRequiresVerifiedRemoteCarInsteadOfProvisionalLan() = runBlocking {
+        val files = files()
+        coEvery { cache.exists(piece.pieceCid) } returns false
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.RemoteOnly) } returns reader()
+        files.prepareStreaming(track)
+        files.closeSessions()
+        coVerify(exactly = 0) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) }
+        coVerify(exactly = 0) { cache.openSeekablePiece(any()) }
+    }
+
     @Test fun `seeks reuse a session only while wallet and gate match`() = runBlocking {
         val files = files()
         val readers = listOf(reader(), reader(), reader())
-        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) } returnsMany readers
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) } returnsMany readers
         suspend fun open() = (files.prepareStreaming(track) as TrackFiles.StreamingPreparation.PlainStream).session
         val first = open()
         assertSame(first, open())
@@ -78,8 +89,34 @@ class TrackSessionTest {
         assertTrue(second.isClosed)
         files.closeSessions()
         assertTrue(third.isClosed)
-        coVerify(exactly = 3) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) }
+        coVerify(exactly = 3) { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) }
         readers.forEach { reader -> verify(exactly = 1) { reader.close() } }
+    }
+
+    @Test fun forgottenOpenCannotReplaceANewerSessionForTheSameTrack() = runBlocking {
+        val files = files()
+        val late = reader()
+        val live = reader()
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) } coAnswers {
+            if (started.complete(Unit)) {
+                finish.await()
+                late
+            } else live
+        }
+        withTimeout(5000) {
+            val first = async { runCatching { files.prepareStreaming(track) } }
+            started.await()
+            files.forget(track.id)
+            val replacement = (files.prepareStreaming(track) as TrackFiles.StreamingPreparation.PlainStream).session
+            finish.complete(Unit)
+            assertTrue(first.await().exceptionOrNull() is CancellationException)
+            assertSame(replacement, (files.prepareStreaming(track) as TrackFiles.StreamingPreparation.PlainStream).session)
+            verify(exactly = 1) { late.close() }
+            verify(exactly = 0) { live.close() }
+            files.closeSessions()
+        }
     }
 
     @Test fun `late reader after service shutdown is closed and never published`() = runBlocking {
@@ -87,7 +124,7 @@ class TrackSessionTest {
         val pending = reader()
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
-        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) } coAnswers {
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) } coAnswers {
             started.complete(Unit)
             finish.await()
             pending

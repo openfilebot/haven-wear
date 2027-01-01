@@ -58,16 +58,20 @@ class HavenCacheImpl @Inject constructor(
 
     override suspend fun openVerifiedContent(ref: RawContentRef, policy: RetrievalPolicy): RawContentReader {
         val cache = requireFocCache()
-        // No gateway until the binding supports sockets scoped to a validated Android Network.
-        val reader = cache.openRawContent(ref, policy)
+        require(ref.logicalSize > 0)
+        val piece = requireNotNull(ref.carPiece)
+        val index = RawIdentityStore(cache.config.cacheDir)
+        val known = index.lookup(piece) == ref
+        val reader = cache.openRawContent(ref, openingPolicy(known, policy))
         try {
-            // With no gateway, a nonempty read verifies the whole CAR, not a provisional range.
-            require(ref.logicalSize > 0 && ref.carPiece != null)
+            // Only a DeviceOnly read proves a new CAR mapping. LAN ranges are provisional.
             reader.readAt(0, 1)
-            try {
-                RawIdentityStore(cache.config.cacheDir).rememberVerified(ref)
-            } catch (_: java.io.IOException) {
-                Timber.w("Playback identity could not be saved")
+            if (!known) {
+                try {
+                    index.rememberVerified(ref)
+                } catch (_: java.io.IOException) {
+                    Timber.w("Playback identity could not be saved")
+                }
             }
             return reader
         } catch (failure: Throwable) {
@@ -233,3 +237,10 @@ private fun <T> Result<T>.recoverToHavenError(fallbackMessage: String): Result<T
             else -> HavenError.CacheReadFailed(throwable.message ?: fallbackMessage, throwable)
         }
     }
+
+/** A new identity must be proven by a complete, verified device CAR. */
+internal fun openingPolicy(known: Boolean, requested: RetrievalPolicy): RetrievalPolicy {
+    if (known) return requested
+    require(requested != RetrievalPolicy.RemoteOnly) { "Remote checks need a known identity" }
+    return RetrievalPolicy.DeviceOnly
+}

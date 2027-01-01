@@ -79,15 +79,22 @@ class TrackFiles @Inject constructor(
         val seal: haven.mobile.core.domain.GateMetadata?,
         val encrypted: Boolean,
         val generation: Long,
+        val trackId: String,
     )
 
     private data class Active(val request: Request, val session: StreamingSession)
 
     private val streamingSessions = mutableMapOf<String, Active>()
     private var generation = 0L
+    // Only in-flight opens are retained. Compatible seeks share ownership; a new
+    // identity or forget invalidates the old request even if its IO finishes last.
+    private class Opening(val request: Request, var waiters: Int = 0)
+    private val openings = mutableMapOf<String, Opening>()
 
     private fun checkRequest(request: Request) {
-        val expired = synchronized(streamingSessions) { request.generation != generation }
+        val expired = synchronized(streamingSessions) {
+            request.generation != generation || openings[request.trackId]?.request !== request
+        }
         if (expired || request.read.wallet != wallet.address.value) {
             throw CancellationException("Playback request expired")
         }
@@ -110,20 +117,37 @@ class TrackFiles @Inject constructor(
      * ExoPlayer's seek `close()`/`open()` cycles cost no re-fetch, re-parse, or re-unwrap.
      */
     suspend fun prepareStreaming(item: MediaItem): StreamingPreparation = withContext(Dispatchers.IO) {
-        val policy = RetrievalPolicy.LocalFirst
         val piece = item.pieceRef ?: throw HavenError.CacheMiss("This track has no stored content.")
         val address = wallet.address.value ?: throw HavenError.WalletNotConnected("No wallet connected")
-        val request = Request(
-            QueueRead(address, piece, policy), item.gate, item.encryptionMetadata,
-            item.isEncrypted, synchronized(streamingSessions) { generation },
-        )
+        val policy = RetrievalPolicy.LocalFirst
+        val opening = synchronized(streamingSessions) {
+            val requested = Request(
+                QueueRead(address, piece, policy), item.gate, item.encryptionMetadata,
+                item.isEncrypted, generation, item.id,
+            )
+            val current = openings[item.id]?.takeIf { it.request == requested }
+                ?: Opening(requested).also { openings[item.id] = it }
+            current.waiters++
+            current
+        }
+        try {
+            prepare(item, opening.request)
+        } finally {
+            synchronized(streamingSessions) {
+                if (--opening.waiters == 0 && openings[item.id] === opening) openings.remove(item.id)
+            }
+        }
+    }
+
+    private suspend fun prepare(item: MediaItem, request: Request): StreamingPreparation {
+        val piece = request.read.piece
         val existing = synchronized(streamingSessions) {
             checkRequest(request)
             streamingSessions[item.id]?.takeIf { it.request == request }?.session
         }
         if (existing != null && !existing.isClosed) {
             probeSessionMetadataAsync(item, existing)
-            return@withContext preparationFor(existing, item.isEncrypted)
+            return preparationFor(existing, item.isEncrypted)
         }
 
         // Acquire and verify the decryption key BEFORE downloading the piece so an
@@ -136,15 +160,15 @@ class TrackFiles @Inject constructor(
 
         checkRequest(request)
         cache.knownContent(piece)?.let { known ->
-            return@withContext prepareRaw(item, known, contentKey, request)
+            return prepareRaw(item, known, contentKey, request)
         }
 
         // Seekable streaming first for not-yet-cached pieces: foc's demand-prioritized
         // transfer serves the head, trailing index, and playhead on demand while the rest
         // downloads and verifies in the background.
-        if (!cache.exists(piece.pieceCid)) {
+        if (item.isEncrypted && !cache.exists(piece.pieceCid)) {
             checkRequest(request)
-            trySeekableStreaming(item, request, contentKey)?.let { return@withContext it }
+            trySeekableStreaming(item, request, contentKey)?.let { return it }
         }
 
         // Already cached whole (or seekable streaming unavailable): open the raw cached piece
@@ -161,9 +185,9 @@ class TrackFiles @Inject constructor(
         }
         if (candidate != null) {
             indexed.close()
-            return@withContext prepareRaw(item, candidate, contentKey, request)
+            return prepareRaw(item, candidate, contentKey, request)
         }
-        runCatching {
+        return runCatching {
             sessionPreparation(item, request, contentKey, indexed, pieceSource = null)
         }.getOrElse { err ->
             if (err is CancellationException || err is java.io.InterruptedIOException || err !is Exception) throw err
@@ -189,10 +213,18 @@ class TrackFiles @Inject constructor(
         checkRequest(request)
         require(ref.carPiece == request.read.piece)
         val pieceCid = request.read.piece.pieceCid
-        val prepared = queue.take(request.read, ref)
+        // Clear tracks cannot authenticate provisional LAN ranges. Select a whole-CAR
+        // source before opening, never retry a failed read under a wider policy.
+        val policy = when {
+            item.isEncrypted -> request.read.policy
+            request.read.policy == RetrievalPolicy.RemoteOnly -> RetrievalPolicy.RemoteOnly
+            request.read.policy != RetrievalPolicy.LocalFirst || cache.exists(pieceCid) -> RetrievalPolicy.DeviceOnly
+            else -> RetrievalPolicy.RemoteOnly
+        }
+        val prepared = if (item.isEncrypted) queue.take(request.read, ref) else null
         val verified = DeviceRawSource(prepared ?: run {
             checkRequest(request)
-            cache.openVerifiedContent(ref, request.read.policy)
+            cache.openVerifiedContent(ref, policy)
         })
         try {
             checkRequest(request)
@@ -214,7 +246,7 @@ class TrackFiles @Inject constructor(
     /** Only foreground preparation may unlock content. Queue work holds ciphertext alone. */
     fun prefetch(current: MediaItem?, next: MediaItem?, policy: RetrievalPolicy) {
         val address = wallet.address.value
-        fun key(item: MediaItem?) = item?.pieceRef?.let { piece ->
+        fun key(item: MediaItem?) = item?.takeIf { it.isEncrypted }?.pieceRef?.let { piece ->
             address?.let { QueueRead(it, piece, policy) }
         }
         queue.update(key(current), key(next))
@@ -222,7 +254,10 @@ class TrackFiles @Inject constructor(
 
     /** Closes and forgets the active streaming session for [trackId], if any. */
     fun forget(trackId: String) {
-        val old = synchronized(streamingSessions) { streamingSessions.remove(trackId) }
+        val old = synchronized(streamingSessions) {
+            openings.remove(trackId)
+            streamingSessions.remove(trackId)
+        }
         old?.session?.let { runCatching { it.close() } }
     }
 
@@ -231,6 +266,7 @@ class TrackFiles @Inject constructor(
         queue.update(null, null)
         val sessions = synchronized(streamingSessions) {
             generation++
+            openings.clear()
             streamingSessions.values.map { it.session }.also { streamingSessions.clear() }
         }
         sessions.forEach { runCatching { it.close() } }
