@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -92,7 +93,7 @@ fun NowPlayingScreen(
     val glow by animateColorAsState(glowTarget, animationSpec = tween(700), label = "glow")
 
     val chapterLabel = chapters.getOrNull(chapterIndex)?.let { ch ->
-        "${chapterIndex + 1}/${chapters.size} · ${ch.title}"
+        nowPlayingChapter(chapterIndex, chapters.size, ch.title)
     }
 
     PlayerScreen(
@@ -150,8 +151,16 @@ private fun MediaText(
     onChapters: (() -> Unit)?,
     onRetry: () -> Unit,
 ) {
+    // The whole metadata block is a stationary target, even when the title scrolls.
+    val chapterAction = if (onChapters != null && chapterTitle != null &&
+        !state.isEmpty && !state.waitingForOutput && state.error == null
+    ) {
+        Modifier.clickable(onClickLabel = "Show chapters", role = Role.Button, onClick = onChapters)
+    } else {
+        Modifier
+    }
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        Modifier.fillMaxWidth().then(chapterAction).padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when {
@@ -249,7 +258,6 @@ private fun MediaText(
                         color = HavenColors.Ember,
                         maxLines = 1,
                         modifier = Modifier
-                            .then(if (onChapters != null) Modifier.clickable(onClick = onChapters) else Modifier)
                             .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
                     )
                 }
@@ -323,6 +331,9 @@ private fun SmallToggle(
         Icon(glyph, contentDescription = label, modifier = Modifier.size(20.dp))
     }
 }
+
+internal fun nowPlayingChapter(index: Int, count: Int, title: String): String =
+    if (title.isBlank()) "Chapter ${index + 1} of $count" else "${index + 1}/$count · $title"
 
 internal fun shuffleLabel(enabled: Boolean) = if (enabled) "Shuffle on" else "Shuffle off"
 

@@ -15,6 +15,12 @@ class PlayerLabelsTest {
     }
 
     @Test
+    fun chapterActionAlwaysHasReadableText() {
+        assertEquals("Chapter 2 of 8", nowPlayingChapter(1, 8, " "))
+        assertEquals("3/8 · Interlude", nowPlayingChapter(2, 8, "Interlude"))
+    }
+
+    @Test
     fun currentChapterRetainsTheSeekTargetEvenWhenPaused() {
         assertEquals("0:00 · Current", chapterDetail(0, true))
         assertEquals("1:02:03 · Current", chapterDetail(3_723_000, true))
