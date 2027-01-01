@@ -213,40 +213,33 @@ class TrackFiles @Inject constructor(
         checkRequest(request)
         require(ref.carPiece == request.read.piece)
         val pieceCid = request.read.piece.pieceCid
+        if (item.isEncrypted) {
+            val player = cache.openAuthenticated(ref, requireNotNull(contentKey), request.read.policy)
+            return sessionPreparation(item, request, null, AuthenticatedSource(player), null)
+        }
         // Clear tracks cannot authenticate provisional LAN ranges. Select a whole-CAR
         // source before opening, never retry a failed read under a wider policy.
         val policy = when {
-            item.isEncrypted -> request.read.policy
             request.read.policy == RetrievalPolicy.RemoteOnly -> RetrievalPolicy.RemoteOnly
             request.read.policy != RetrievalPolicy.LocalFirst || cache.exists(pieceCid) -> RetrievalPolicy.DeviceOnly
             else -> RetrievalPolicy.RemoteOnly
         }
-        val prepared = if (item.isEncrypted) queue.take(request.read, ref) else null
+        checkRequest(request)
+        val prepared = if (policy == RetrievalPolicy.DeviceOnly) queue.take(request.read, ref) else null
         val verified = DeviceRawSource(prepared ?: run {
             checkRequest(request)
             cache.openVerifiedContent(ref, policy)
         })
-        try {
-            checkRequest(request)
-            val envelope = if (item.isEncrypted) Fee.readEnvelope(verified) else null
-            if (envelope != null && (envelope.alg != Fee.ALG_STREAM || envelope.plaintextLengthLong == null)) {
-                val staged = decryptToStagedFile(pieceCid, null, requireNotNull(contentKey), verified)
-                verified.close()
-                checkRequest(request)
-                probeFileMetadataAsync(item, staged)
-                return StreamingPreparation.PlayFile(staged)
-            }
-        } catch (failure: Throwable) {
-            verified.close()
-            throw failure
-        }
-        return sessionPreparation(item, request, contentKey, verified, null)
+        return sessionPreparation(item, request, null, verified, null)
     }
 
-    /** Only foreground preparation may unlock content. Queue work holds ciphertext alone. */
+    /**
+     * Only clear device readers can transfer to the foreground. FEE playback owns its
+     * reader: warming a separate descriptor could fetch the entire track twice.
+     */
     fun prefetch(current: MediaItem?, next: MediaItem?, policy: RetrievalPolicy) {
         val address = wallet.address.value
-        fun key(item: MediaItem?) = item?.takeIf { it.isEncrypted }?.pieceRef?.let { piece ->
+        fun key(item: MediaItem?) = item?.takeIf { !it.isEncrypted && policy != RetrievalPolicy.RemoteOnly }?.pieceRef?.let { piece ->
             address?.let { QueueRead(it, piece, policy) }
         }
         queue.update(key(current), key(next))
@@ -280,7 +273,8 @@ class TrackFiles @Inject constructor(
     }
 
     private fun preparationFor(session: StreamingSession, encrypted: Boolean): StreamingPreparation =
-        if (encrypted) StreamingPreparation.FeeStream(session) else StreamingPreparation.PlainStream(session)
+        if (encrypted && session.source !is AuthenticatedSource) StreamingPreparation.FeeStream(session)
+        else StreamingPreparation.PlainStream(session)
 
     private suspend fun trySeekableStreaming(
         item: MediaItem,
@@ -316,7 +310,7 @@ class TrackFiles @Inject constructor(
         try {
             checkRequest(request)
             val pieceCid = request.read.piece.pieceCid
-            val session = if (item.isEncrypted) {
+            val session = if (item.isEncrypted && source !is AuthenticatedSource) {
                 val key = contentKey ?: throw IllegalStateException("encrypted piece without a key")
                 val env = Fee.readEnvelope(source)
                 val plaintextLength = env.plaintextLengthLong
@@ -436,22 +430,14 @@ class TrackFiles @Inject constructor(
     /** Stage non-seekable audio separately; never replace a cached piece with plaintext. */
     private suspend fun decryptToStagedFile(
         pieceCid: String,
-        rawFile: File?,
+        rawFile: File,
         key: ByteArray,
-        verified: DeviceRawSource? = null,
     ): File {
         val out = File(stagedDir, "$pieceCid.bin")
         val tmp = File.createTempFile("track-", ".tmp", stagedDir)
         return try {
-            val ciphertext = if (verified != null) flow {
-                var offset = 0L
-                while (offset < verified.sizeLong()) {
-                    val count = minOf(CHUNK.toLong(), verified.sizeLong() - offset).toInt()
-                    emit(verified.readAt(offset, count))
-                    offset += count
-                }
-            } else flow {
-                requireNotNull(rawFile).inputStream().use { input ->
+            val ciphertext = flow {
+                rawFile.inputStream().use { input ->
                     val buf = ByteArray(CHUNK)
                     while (true) {
                         val n = input.read(buf)

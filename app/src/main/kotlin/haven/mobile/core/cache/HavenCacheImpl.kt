@@ -53,6 +53,29 @@ class HavenCacheImpl @Inject constructor(
     private val defaults: CacheConfig,
     private val settings: CacheSettingsSource,
 ) : HavenCache {
+    override suspend fun openAuthenticated(ref: RawContentRef, key: ByteArray, policy: RetrievalPolicy): cloud.filecoin.foc.cache.FeePlayback {
+        val cache = requireFocCache()
+        val index = RawIdentityStore(cache.config.cacheDir)
+        val known = index.lookup(requireNotNull(ref.carPiece)) == ref
+        val player = cache.openFeePlayback(ref, key, openingPolicy(known, policy))
+        try {
+            // openFeePlayback has already verified the device CAR and authenticated chunk zero.
+            if (!known) remember(index, ref)
+            return player
+        } catch (failure: Throwable) {
+            player.close()
+            throw failure
+        }
+    }
+
+    private fun remember(index: RawIdentityStore, ref: RawContentRef) {
+        try {
+            index.rememberVerified(ref)
+        } catch (_: java.io.IOException) {
+            Timber.w("Playback identity could not be saved")
+        }
+    }
+
     override suspend fun knownContent(piece: PieceRef): RawContentRef? =
         RawIdentityStore(requireFocCache().config.cacheDir).lookup(piece)
 
@@ -66,13 +89,7 @@ class HavenCacheImpl @Inject constructor(
         try {
             // Only a DeviceOnly read proves a new CAR mapping. LAN ranges are provisional.
             reader.readAt(0, 1)
-            if (!known) {
-                try {
-                    index.rememberVerified(ref)
-                } catch (_: java.io.IOException) {
-                    Timber.w("Playback identity could not be saved")
-                }
-            }
+            if (!known) remember(index, ref)
             return reader
         } catch (failure: Throwable) {
             reader.close()

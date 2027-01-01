@@ -49,6 +49,9 @@ class TrackSessionTest {
         every { close() } returns Unit
     }
 
+    private val aol = mockk<haven.mobile.core.haven.aol.HavenAol>()
+    private val key = ByteArray(32)
+
     private fun files(): TrackFiles {
         val context = mockk<Context> {
             every { filesDir } returns dir
@@ -59,7 +62,45 @@ class TrackSessionTest {
         coEvery { cache.knownContent(piece) } returns ref
         // Isolate foreground session ownership from asynchronous artwork probing.
         val background = CoroutineScope(Job().apply { cancel() })
-        return TrackFiles(context, mockk(), session, cache, mockk(), mockk(), background)
+        coEvery { aol.decrypt(track, session) } returns Result.success(key)
+        return TrackFiles(context, aol, session, cache, mockk(), mockk(), background)
+    }
+
+    @Test fun authenticatedSeeksUsePlaintextPositionsAndOneLibrarySession() = runBlocking {
+        val files = files()
+        every { track.isEncrypted } returns true
+        val playback = mockk<cloud.filecoin.foc.cache.FeePlayback>()
+        every { playback.length } returns 100L
+        every { playback.close() } returns Unit
+        coEvery { playback.readAt(87L, 3) } returns byteArrayOf(1, 2, 3)
+        coEvery { cache.openAuthenticated(ref, key, RetrievalPolicy.LocalFirst) } returns playback
+        suspend fun open() = (files.prepareStreaming(track) as TrackFiles.StreamingPreparation.PlainStream).session
+        val session = open()
+        assertTrue(session.lengthBytes == 100L && session.cek == null && session.envelope == null)
+        assertTrue(session.source.readAt(87L, 3).contentEquals(byteArrayOf(1, 2, 3)))
+        assertSame(session, open())
+        session.acquire()
+        files.forget(track.id)
+        verify(exactly = 0) { playback.close() }
+        session.release()
+        verify(exactly = 1) { playback.close() }
+        coVerify(exactly = 1) { cache.openAuthenticated(ref, key, RetrievalPolicy.LocalFirst) }
+        coVerify(exactly = 0) { cache.openVerifiedContent(any(), any()) }
+    }
+
+    @Test fun failedAuthenticationDoesNotRestartOnTheLegacyPath() = runBlocking {
+        val files = files()
+        every { track.isEncrypted } returns true
+        val failure = java.security.GeneralSecurityException()
+        coEvery { cache.openAuthenticated(ref, key, RetrievalPolicy.LocalFirst) } throws failure
+        val thrown = runCatching { files.prepareStreaming(track) }.exceptionOrNull()
+        // Coroutine stack recovery can wrap an exception in another of the same type.
+        assertTrue(thrown is java.security.GeneralSecurityException)
+        assertTrue(generateSequence(thrown) { it.cause }.any { it === failure })
+        coVerify(exactly = 1) { cache.openAuthenticated(ref, key, RetrievalPolicy.LocalFirst) }
+        coVerify(exactly = 0) { cache.openSeekablePiece(any()) }
+        coVerify(exactly = 0) { cache.file(any(), any()) }
+        coVerify(exactly = 0) { cache.openVerifiedContent(any(), any()) }
     }
 
     @Test fun clearMissRequiresVerifiedRemoteCarInsteadOfProvisionalLan() = runBlocking {

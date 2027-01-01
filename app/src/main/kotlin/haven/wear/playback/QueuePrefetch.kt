@@ -61,7 +61,9 @@ internal class QueuePrefetch(
             val ref = cache.knownContent(key.piece) ?: return
             currentCoroutineContext().ensureActive()
             if (wallet() != key.wallet || ref.carPiece != key.piece) return
-            acquired = cache.openVerifiedContent(ref, key.policy)
+            // Keep the caller policy in the slot identity. Narrow ordinary playback
+            // lookahead to device bytes so clear ranges never come from a LAN peer.
+            acquired = cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly)
             currentCoroutineContext().ensureActive()
             synchronized(slots) {
                 if (slots[key] === slot && wallet() == key.wallet) {

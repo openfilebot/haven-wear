@@ -30,10 +30,22 @@ class QueuePrefetchTest {
     private val key = QueueRead("watch", piece, RetrievalPolicy.LocalOnly)
     private val ref = RawContentRef(FblCids.encode(byteArrayOf(1, 0x55, 0x12, 32) + ByteArray(32)), 12, piece)
 
+    @Test fun playbackLookaheadCannotStartASecondDownload() = runTest {
+        val playback = key.copy(policy = RetrievalPolicy.LocalFirst)
+        val queue = QueuePrefetch(this, cache) { "watch" }
+        coEvery { cache.knownContent(piece) } returns ref
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) } returns reader
+        queue.update(null, playback)
+        runCurrent()
+        assertSame(reader, queue.take(playback, ref))
+        coVerify(exactly = 0) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalFirst) }
+        reader.close()
+    }
+
     @Test fun `local only handoff is single use and never attaches a broader reader`() = runTest {
         val queue = QueuePrefetch(this, cache) { "watch" }
         coEvery { cache.knownContent(piece) } returns ref
-        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.LocalOnly) } returns reader
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) } returns reader
         queue.update(null, key)
         queue.update(null, key)
         runCurrent()
@@ -44,7 +56,7 @@ class QueuePrefetchTest {
         assertNull(queue.take(key, ref))
         queue.update(null, null)
         verify(exactly = 0) { reader.close() }
-        coVerify(exactly = 1) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalOnly) }
+        coVerify(exactly = 1) { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) }
         coVerify(exactly = 0) { cache.fetch(any()) }
     }
 
@@ -52,7 +64,7 @@ class QueuePrefetchTest {
         val queue = QueuePrefetch(this, cache) { "watch" }
         val ready = CompletableDeferred<Unit>()
         coEvery { cache.knownContent(piece) } returns ref
-        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.LocalOnly) } coAnswers {
+        coEvery { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) } coAnswers {
             ready.await()
             reader
         }
@@ -64,7 +76,7 @@ class QueuePrefetchTest {
         runCurrent()
         ready.complete(Unit)
         assertSame(reader, successor.await())
-        coVerify(exactly = 1) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalOnly) }
+        coVerify(exactly = 1) { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) }
         verify(exactly = 0) { reader.close() }
         reader.close()
     }
@@ -82,7 +94,7 @@ class QueuePrefetchTest {
         runCurrent()
         assertTrue(cancelled.isCompleted)
         assertNull(queue.take(key, ref))
-        coVerify(exactly = 1) { cache.openVerifiedContent(ref, RetrievalPolicy.LocalOnly) }
+        coVerify(exactly = 1) { cache.openVerifiedContent(ref, RetrievalPolicy.DeviceOnly) }
         coVerify(exactly = 0) { cache.fetch(any()) }
     }
 
