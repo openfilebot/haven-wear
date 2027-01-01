@@ -128,11 +128,11 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SmallToggle(Glyphs.Shuffle, "Shuffle", state.shuffle, enabled = !state.isEmpty, onClick = onShuffle)
+                SmallToggle(Glyphs.Shuffle, shuffleLabel(state.shuffle), state.shuffle, enabled = !state.isEmpty, onClick = onShuffle)
                 SmallToggle(Glyphs.Queue, "Up next", active = false, enabled = state.queue.size > 1, onClick = onQueue)
                 SmallToggle(
                     glyph = if (state.repeatMode == Player.REPEAT_MODE_ONE) Glyphs.RepeatOne else Glyphs.Repeat,
-                    label = "Repeat",
+                    label = repeatLabel(state.repeatMode),
                     active = state.repeatMode != Player.REPEAT_MODE_OFF,
                     enabled = !state.isEmpty,
                     onClick = onRepeat,
@@ -210,21 +210,38 @@ private fun MediaText(
                     maxLines = 1,
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
                 )
-                val subtitle = when {
-                    state.isBuffering -> "Unlocking & streaming…"
-                    state.durationMs > 0 -> listOfNotNull(
-                        state.artist?.takeIf { it.isNotBlank() },
-                        "${formatClock(elapsedMs)} / ${formatClock(state.durationMs)}",
-                    ).joinToString(" · ")
-                    else -> state.artist.orEmpty()
+                if (state.isBuffering) {
+                    Text("Unlocking & streaming…", style = MaterialTheme.typography.bodySmall, color = HavenColors.Ember)
+                } else {
+                    // Measure the clock first. A long artist name can yield space, but
+                    // the elapsed time must remain readable without waiting for a scroll.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        state.artist?.takeIf { it.isNotBlank() }?.let { artist ->
+                            Text(
+                                artist,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HavenColors.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (state.durationMs > 0) {
+                            Text(
+                                playbackClock(elapsedMs, state.durationMs),
+                                modifier = Modifier.padding(start = if (state.artist.isNullOrBlank()) 0.dp else 4.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HavenColors.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.isBuffering) HavenColors.Ember else HavenColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 if (chapterTitle != null) {
                     Text(
                         chapterTitle,
@@ -306,6 +323,17 @@ private fun SmallToggle(
         Icon(glyph, contentDescription = label, modifier = Modifier.size(20.dp))
     }
 }
+
+internal fun shuffleLabel(enabled: Boolean) = if (enabled) "Shuffle on" else "Shuffle off"
+
+internal fun repeatLabel(mode: Int) = when (mode) {
+    Player.REPEAT_MODE_ONE -> "Repeat one"
+    Player.REPEAT_MODE_ALL -> "Repeat all"
+    else -> "Repeat off"
+}
+
+internal fun playbackClock(elapsedMs: Long, durationMs: Long): String =
+    "${formatClock(elapsedMs)} / ${formatClock(durationMs)}"
 
 private fun formatClock(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
