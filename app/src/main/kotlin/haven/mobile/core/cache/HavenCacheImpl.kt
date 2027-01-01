@@ -61,7 +61,15 @@ class HavenCacheImpl @Inject constructor(
     ): cloud.filecoin.foc.cache.FeePlayback? {
         val cache = requireFocCache()
         cache.knownManifest(piece)?.let { return it.open(cache, key, policy) }
-        if (candidate == null) return null
+        if (candidate == null) {
+            // First play: let the existing track parser inspect a verified local CAR.
+            // Do not materialize a full piece for a known seekable stream.
+            if (policy == RetrievalPolicy.LocalFirst && !cache.exists(piece.pieceCid) &&
+                RawIdentityStore(cache.config.cacheDir).lookup(piece) == null) {
+                cache.recoverVaultPiece(piece, policy)
+            }
+            return null
+        }
         require(candidate.carPiece == piece && policy == RetrievalPolicy.LocalFirst)
         return cache.openDeviceManifest(candidate, key, policy)
     }
