@@ -55,7 +55,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        // Required by io.github.haven-hvn:foc-cache:0.5.1 (declares core library
+        // Required by io.github.haven-hvn:foc-cache:0.12.0 (declares core library
         // desugaring in its AAR metadata). Same fix as haven-mobile.
         isCoreLibraryDesugaringEnabled = true
     }
