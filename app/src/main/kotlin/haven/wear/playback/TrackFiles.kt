@@ -159,6 +159,11 @@ class TrackFiles @Inject constructor(
         }
 
         checkRequest(request)
+        if (item.isEncrypted) {
+            cache.openMultipart(piece, null, requireNotNull(contentKey), request.read.policy)?.let { player ->
+                return sessionPreparation(item, request, null, AuthenticatedSource(player), null)
+            }
+        }
         cache.knownContent(piece)?.let { known ->
             return prepareRaw(item, known, contentKey, request)
         }
@@ -177,11 +182,20 @@ class TrackFiles @Inject constructor(
         val rawFile = cache.file(piece).getOrThrow()
         checkRequest(request)
         val indexed = CarFeeRangeSource(rawFile)
+        val multipart: Boolean
         val candidate = try {
+            multipart = indexed.manifestCandidate()
             indexed.singleRawCandidate(piece)
         } catch (e: Exception) {
             indexed.close()
             throw e
+        }
+        if (multipart) {
+            indexed.close()
+            if (!item.isEncrypted || candidate == null) throw java.io.IOException("Unsupported manifest layout")
+            checkRequest(request)
+            val player = requireNotNull(cache.openMultipart(piece, candidate, requireNotNull(contentKey), request.read.policy))
+            return sessionPreparation(item, request, null, AuthenticatedSource(player), null)
         }
         if (candidate != null) {
             indexed.close()

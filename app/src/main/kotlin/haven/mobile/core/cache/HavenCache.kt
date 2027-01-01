@@ -10,6 +10,12 @@ import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 interface HavenCache {
+    suspend fun openMultipart(
+        piece: PieceRef,
+        candidate: RawContentRef?,
+        key: ByteArray,
+        policy: RetrievalPolicy,
+    ): cloud.filecoin.foc.cache.FeePlayback?
     suspend fun openAuthenticated(ref: RawContentRef, key: ByteArray, policy: RetrievalPolicy): cloud.filecoin.foc.cache.FeePlayback
     suspend fun knownContent(piece: PieceRef): RawContentRef?
     suspend fun openVerifiedContent(ref: RawContentRef, policy: RetrievalPolicy): RawContentReader

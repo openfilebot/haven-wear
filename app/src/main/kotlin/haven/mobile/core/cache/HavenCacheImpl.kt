@@ -53,6 +53,19 @@ class HavenCacheImpl @Inject constructor(
     private val defaults: CacheConfig,
     private val settings: CacheSettingsSource,
 ) : HavenCache {
+    override suspend fun openMultipart(
+        piece: PieceRef,
+        candidate: RawContentRef?,
+        key: ByteArray,
+        policy: RetrievalPolicy,
+    ): cloud.filecoin.foc.cache.FeePlayback? {
+        val cache = requireFocCache()
+        cache.knownManifest(piece)?.let { return it.open(cache, key, policy) }
+        if (candidate == null) return null
+        require(candidate.carPiece == piece && policy == RetrievalPolicy.LocalFirst)
+        return cache.openDeviceManifest(candidate, key, policy)
+    }
+
     override suspend fun openAuthenticated(ref: RawContentRef, key: ByteArray, policy: RetrievalPolicy): cloud.filecoin.foc.cache.FeePlayback {
         val cache = requireFocCache()
         val index = RawIdentityStore(cache.config.cacheDir)

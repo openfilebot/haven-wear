@@ -59,11 +59,24 @@ class TrackSessionTest {
         }
         val session = mockk<WalletSession> { every { address } returns this@TrackSessionTest.address }
         coEvery { cache.exists(piece.pieceCid) } returns true
+        coEvery { cache.openMultipart(piece, null, key, RetrievalPolicy.LocalFirst) } returns null
         coEvery { cache.knownContent(piece) } returns ref
         // Isolate foreground session ownership from asynchronous artwork probing.
         val background = CoroutineScope(Job().apply { cancel() })
         coEvery { aol.decrypt(track, session) } returns Result.success(key)
         return TrackFiles(context, aol, session, cache, mockk(), mockk(), background)
+    }
+
+    @Test fun missingManifestLeafCannotFallThroughToRawPlayback() = runBlocking {
+        val files = files()
+        every { track.isEncrypted } returns true
+        val failure = java.io.IOException("missing leaf")
+        coEvery { cache.openMultipart(piece, null, key, RetrievalPolicy.LocalFirst) } throws failure
+        val error = runCatching { files.prepareStreaming(track) }.exceptionOrNull()
+        assertTrue(error is java.io.IOException && error.message == failure.message)
+        coVerify(exactly = 1) { cache.openMultipart(piece, null, key, RetrievalPolicy.LocalFirst) }
+        coVerify(exactly = 0) { cache.knownContent(any()) }
+        coVerify(exactly = 0) { cache.file(any()) }
     }
 
     @Test fun authenticatedSeeksUsePlaintextPositionsAndOneLibrarySession() = runBlocking {

@@ -509,6 +509,13 @@ class CarFeeRangeSource(file: File) : FeeRangeSource, java.io.Closeable {
     override fun sizeLong(): Long = logicalSize
 
     /** Candidate only. The shared reader checks the commitment, header root, frame and digest. */
+    internal fun manifestCandidate(): Boolean = synchronized(raf) {
+        raf.seek(0)
+        val prefix = ByteArray(minOf(8192L, raf.length()).toInt())
+        raf.readFully(prefix)
+        cloud.filecoin.foc.cache.CarV1.isFblManifestCandidatePrefix(prefix)
+    }
+
     internal fun singleRawCandidate(piece: cloud.filecoin.foc.cache.PieceRef): cloud.filecoin.foc.cache.RawContentRef? {
         if (!piece.pieceCid.startsWith("bafkzcib")) return null
         val extent = extents.singleOrNull() ?: return null
