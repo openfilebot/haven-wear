@@ -17,11 +17,12 @@ fun prop(key: String, default: String = ""): String = "\"${localProps.getPropert
 android {
     namespace = "haven.wear"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "haven.wear"
         minSdk = 30
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
 
@@ -55,7 +56,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        // Required by io.github.haven-hvn:foc-cache:0.15.0 (declares core library
+        // Required by io.github.haven-hvn:foc-cache:0.16.0 (declares core library
         // desugaring in its AAR metadata). Same fix as haven-mobile.
         isCoreLibraryDesugaringEnabled = true
     }

@@ -1,6 +1,7 @@
 package haven.wear
 
 import android.content.Intent
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,6 +16,20 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    @Inject lateinit var playbackCache: haven.mobile.core.cache.HavenCacheImpl
+
+    private val localNetwork = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { playbackCache.refreshLanPermission() }
+
+    private fun requestPlaybackLan() {
+        if (!playbackCache.needsLanPermission.value || android.os.Build.VERSION.SDK_INT < 37) return
+        val history = getSharedPreferences("playback-permissions", 0)
+        if (history.getBoolean("lan-requested", false)) return
+        history.edit().putBoolean("lan-requested", true).apply()
+        localNetwork.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+
     @Inject lateinit var player: PlayerConnection
     @Inject lateinit var library: LibraryRepository
 
@@ -27,6 +42,12 @@ class MainActivity : ComponentActivity() {
         player.connect()
         handle(intent)
         setContent {
+            val pending = playbackCache.needsLanPermission.collectAsStateWithLifecycle().value
+            val track = player.state.collectAsStateWithLifecycle().value
+            val wantsMedia = track.isPlaying || track.isBuffering
+            androidx.compose.runtime.LaunchedEffect(pending, wantsMedia) {
+                if (pending && wantsMedia) requestPlaybackLan()
+            }
             WearApp(
                 navController = rememberSwipeDismissableNavController(),
                 resumeRequests = resumeRequests,
@@ -41,6 +62,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        playbackCache.refreshLanPermission()
         library.refreshIfStale()
     }
 
