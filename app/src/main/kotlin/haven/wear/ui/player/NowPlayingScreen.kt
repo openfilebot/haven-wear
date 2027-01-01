@@ -129,7 +129,7 @@ fun NowPlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SmallToggle(Glyphs.Shuffle, shuffleLabel(state.shuffle), state.shuffle, enabled = !state.isEmpty, onClick = onShuffle)
-                SmallToggle(Glyphs.Queue, "Up next", active = false, enabled = state.queue.size > 1, onClick = onQueue)
+                SmallToggle(Glyphs.Queue, queueHeading(state.shuffle), active = false, enabled = state.queue.size > 1, onClick = onQueue)
                 SmallToggle(
                     glyph = if (state.repeatMode == Player.REPEAT_MODE_ONE) Glyphs.RepeatOne else Glyphs.Repeat,
                     label = repeatLabel(state.repeatMode),

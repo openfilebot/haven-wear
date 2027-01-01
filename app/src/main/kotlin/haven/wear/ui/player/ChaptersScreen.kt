@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
@@ -32,6 +34,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun ChaptersScreen(
     chapters: List<AudioChapter>,
+    onBack: () -> Unit,
     positionMs: () -> Long,
     isPlaying: Boolean,
     onSeekTo: (Long) -> Unit,
@@ -46,29 +49,41 @@ fun ChaptersScreen(
     }
     val listState = rememberTransformingLazyColumnState()
     // Open on the playing track, not the top of a long album.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(chapters) {
         val at = chapterIndexAt(chapters, positionMs())
         if (at > 0) listState.scrollToItem(at + 1)
     }
     val spec = rememberTransformationSpec()
     ScreenScaffold(scrollState = listState) { padding ->
         TransformingLazyColumn(state = listState, contentPadding = padding) {
-            item { ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) { Text("Chapters") } }
+            item {
+                ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
+                    Text(if (chapters.isEmpty()) "No chapters" else "Chapters")
+                }
+            }
+            if (chapters.isEmpty()) {
+                item { Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to player") } }
+            }
             itemsIndexed(chapters, key = { index, chapter -> "$index:${chapter.startMs}" }) { index, chapter ->
                 val playing = index == current
                 Button(
                     onClick = { onSeekTo(chapter.startMs) },
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).semantics { selected = playing },
                     transformation = SurfaceTransformation(spec),
                     colors = if (playing) ButtonDefaults.filledTonalButtonColors(contentColor = HavenColors.Ember) else ButtonDefaults.filledTonalButtonColors(),
-                    secondaryLabel = { Text(if (playing) "Now playing" else chapter.startMs.toElapsed(), maxLines = 1, color = HavenColors.Muted) },
+                    secondaryLabel = {
+                        Text(chapterDetail(chapter.startMs, playing), maxLines = 1, color = HavenColors.Muted)
+                    },
                 ) {
-                    Text(chapter.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(chapter.title.ifBlank { "Chapter ${index + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
+
+internal fun chapterDetail(startMs: Long, current: Boolean): String =
+    if (current) "${startMs.toElapsed()} · Current" else startMs.toElapsed()
 
 /** 90000ms → "1:30", 3723000ms → "1:02:03". Hours only when the album earns them. */
 private fun Long.toElapsed(): String {

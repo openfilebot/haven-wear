@@ -195,7 +195,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                 }
 
                 composable(Routes.QUEUE) {
-                    QueueScreen(state = nowPlaying, art = art, onSkipTo = { index ->
+                    QueueScreen(state = nowPlaying, art = art, onBack = { navController.popBackStack() }, onSkipTo = { index ->
                         vm.skipTo(index)
                         navController.popBackStack()
                     })
@@ -204,6 +204,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                 composable(Routes.CHAPTERS) {
                     ChaptersScreen(
                         chapters = chapters,
+                        onBack = { navController.popBackStack() },
                         positionMs = { vm.positionMs },
                         isPlaying = nowPlaying.isPlaying,
                         onSeekTo = { startMs ->
