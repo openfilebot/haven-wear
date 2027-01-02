@@ -477,7 +477,7 @@ private fun BalanceStatusCard(
             .clip(RoundedCornerShape(14.dp))
             .background(containerColor)
             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (reading == null) {
@@ -503,8 +503,8 @@ private fun BalanceStatusCard(
         if (arrived) {
             val delta = deposit?.receivedWhole?.pretty()
             Text(
-                text = if (delta != null) "✓ Received +$delta $symbol!" else "✓ Deposit received!",
-                style = MaterialTheme.typography.labelMedium,
+                text = if (delta != null) "Received +$delta $symbol" else "Deposit received",
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = HavenColors.Mint,
                 textAlign = TextAlign.Center,
@@ -513,7 +513,7 @@ private fun BalanceStatusCard(
 
         Text(
             text = "Balance: $held $symbol",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = if (satisfied) HavenColors.Mint else HavenColors.Ink,
             textAlign = TextAlign.Center,
@@ -534,7 +534,7 @@ private fun BalanceStatusCard(
 
         Text(
             text = statusLine,
-            style = MaterialTheme.typography.bodyExtraSmall,
+            style = MaterialTheme.typography.bodySmall,
             color = if (satisfied) HavenColors.Ink else HavenColors.Ember,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 2.dp),
@@ -547,10 +547,14 @@ private fun BalanceStatusCard(
                     .clip(RoundedCornerShape(12.dp))
                     .background(HavenColors.Mint)
                     .clickable(onClick = onOpenMusic)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = if (totalTracks > 0) "Open Music ($unlockedTracks)" else "Open Music",
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = HavenColors.OnMint,
