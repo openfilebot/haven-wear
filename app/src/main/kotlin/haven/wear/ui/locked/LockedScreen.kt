@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.ScrollInfoProvider
-import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -56,27 +57,14 @@ fun LockedScreen(
     ScreenScaffold(
         scrollInfoProvider = ScrollInfoProvider(scroll),
         timeText = {},
-        edgeButton = {
-            when (access) {
-                Access.Open -> EdgeButton(onClick = onPlay) { Text("Play") }
-                is Access.NeedsMore -> {
-                    val sym = access.symbol ?: "tokens"
-                    val label = if (access.shortfall.signum() > 0) "Add ${access.shortfall.pretty()} $sym" else "Add $sym"
-                    EdgeButton(onClick = onFund) { Text(label) }
-                }
-                is Access.Drip -> EdgeButton(onClick = onCheckAgain, enabled = !refreshing) {
-                    Text(if (refreshing) "Checking…" else "Check again")
-                }
-            }
-        },
     ) { padding ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.verticalScroll(scroll).padding(padding).padding(horizontal = 18.dp, vertical = 6.dp),
+                Modifier.verticalScroll(scroll).padding(padding).padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(if (access is Access.Drip) 48.dp else 30.dp), contentAlignment = Alignment.Center) {
                     when (access) {
                         Access.Open -> Icon(
                             Glyphs.Unlock,
@@ -140,22 +128,22 @@ fun LockedScreen(
                         is Access.NeedsMore -> {
                             val sym = access.symbol ?: "tokens"
                             Text(
-                                "Required: ${access.required.pretty()} $sym",
+                                "Missing: ${access.shortfall.pretty()} $sym",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = HavenColors.Ink,
+                                color = HavenColors.Ember,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                "Your balance: ${access.held.pretty()} $sym",
+                                "Balance: ${access.held.pretty()} $sym",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = HavenColors.Muted,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                "Missing: ${access.shortfall.pretty()} $sym",
+                                "Required: ${access.required.pretty()} $sym",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = HavenColors.Ember,
+                                color = HavenColors.Ink,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -179,7 +167,9 @@ fun LockedScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(HavenColors.SurfaceHigh)
                             .clickable(enabled = !refreshing, onClick = onCheckAgain)
+                            .heightIn(min = 48.dp)
                             .padding(horizontal = 12.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -190,13 +180,34 @@ fun LockedScreen(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (refreshing) "Checking…" else "Re-check balance",
+                                text = if (refreshing) "Checking…" else "Check balance",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = HavenColors.Ink,
                             )
                         }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                val actionLabel = when (access) {
+                    Access.Open -> "Play"
+                    is Access.NeedsMore -> {
+                        val sym = access.symbol ?: "tokens"
+                        if (access.shortfall.signum() > 0) "Add ${access.shortfall.pretty()} $sym" else "Add $sym"
+                    }
+                    is Access.Drip -> if (refreshing) "Checking…" else "Check again"
+                }
+                Button(
+                    onClick = when (access) {
+                        Access.Open -> onPlay
+                        is Access.NeedsMore -> onFund
+                        is Access.Drip -> onCheckAgain
+                    },
+                    enabled = access !is Access.Drip || !refreshing,
+                    modifier = Modifier.fillMaxWidth(0.9f),
+                ) {
+                    Text(actionLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
