@@ -17,6 +17,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -75,7 +76,12 @@ fun ChaptersScreen(
                         Text(chapterDetail(chapter.startMs, playing), maxLines = 1, color = HavenColors.Muted)
                     },
                 ) {
-                    Text(chapter.title.ifBlank { "Chapter ${index + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        chapter.title.ifBlank { "Chapter ${index + 1}" },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
