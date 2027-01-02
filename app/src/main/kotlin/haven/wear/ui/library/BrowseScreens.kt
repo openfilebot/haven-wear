@@ -49,14 +49,11 @@ fun CollectionsScreen(
         title = "Collections",
         entries = collections.map { c ->
             val heldText = c.holding?.let { "${it.wholeUnits.pretty()} ${it.symbol ?: c.title}".trim() }
-            val sub = listOfNotNull(
-                "${c.playableCount}/${c.tracks.size} open",
-                heldText ?: c.chain?.label,
-            ).joinToString(" · ")
             GroupEntry(
                 key = c.key,
-                title = listOfNotNull(c.title, c.chain?.label).joinToString(" · "),
-                subtitle = sub,
+                title = c.title,
+                subtitle = "${c.playableCount} of ${c.tracks.size} open",
+                context = listOfNotNull(c.chain?.label, heldText).joinToString(" · ").ifEmpty { null },
                 art = c.tracks.firstOrNull { art[it.id] != null }?.let { art[it.id] },
             )
         },
@@ -86,7 +83,13 @@ fun ArtistsScreen(
     )
 }
 
-private data class GroupEntry(val key: String, val title: String, val subtitle: String, val art: Bitmap?)
+private data class GroupEntry(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val art: Bitmap?,
+    val context: String? = null,
+)
 
 @Composable
 private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String) -> Unit) {
@@ -108,10 +111,23 @@ private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String)
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
-                    icon = { Cover(seed = entry.key, title = entry.title, art = entry.art, size = 32.dp) },
+                    icon = if (entry.context != null && entry.art == null) null else {
+                        { Cover(seed = entry.key, title = entry.title, art = entry.art, size = 32.dp) }
+                    },
                     secondaryLabel = { Text(entry.subtitle, color = HavenColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 ) {
-                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        entry.context?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HavenColors.Ember,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
