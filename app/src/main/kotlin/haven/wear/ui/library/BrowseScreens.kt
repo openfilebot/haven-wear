@@ -70,12 +70,11 @@ fun ArtistsScreen(
     GroupList(
         title = "Artists",
         entries = artists.map { a ->
-            val countText = if (a.tracks.size == 1) "1 item" else "${a.tracks.size} items"
-            val openText = if (a.playableCount == a.tracks.size) "all open" else "${a.playableCount} open"
             GroupEntry(
                 key = a.key,
                 title = a.name,
-                subtitle = "$countText · $openText",
+                subtitle = "${a.playableCount} of ${a.tracks.size} open",
+                titleLines = 2,
                 art = a.tracks.firstOrNull { art[it.id] != null }?.let { art[it.id] },
             )
         },
@@ -89,6 +88,7 @@ private data class GroupEntry(
     val subtitle: String,
     val art: Bitmap?,
     val context: String? = null,
+    val titleLines: Int = 1,
 )
 
 @Composable
@@ -111,7 +111,7 @@ private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String)
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
-                    icon = if (entry.context != null && entry.art == null) null else {
+                    icon = if (entry.art == null && (entry.context != null || entry.titleLines > 1)) null else {
                         { Cover(seed = entry.key, title = entry.title, art = entry.art, size = 32.dp) }
                     },
                     secondaryLabel = { Text(entry.subtitle, color = HavenColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -126,7 +126,7 @@ private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String)
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(entry.title, maxLines = entry.titleLines, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
