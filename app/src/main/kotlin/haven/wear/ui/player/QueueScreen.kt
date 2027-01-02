@@ -1,8 +1,12 @@
 package haven.wear.ui.player
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -13,6 +17,7 @@ import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
@@ -21,6 +26,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import haven.wear.playback.NowPlaying
 import haven.wear.ui.components.Cover
+import haven.wear.ui.components.Glyphs
 import haven.wear.ui.theme.HavenColors
 
 internal fun queueHeading(shuffle: Boolean) = if (shuffle) "Queue · Shuffle on" else "Up next"
@@ -57,22 +63,38 @@ fun QueueScreen(state: NowPlaying, art: Map<String, Bitmap>, onBack: () -> Unit,
             }
             itemsIndexed(state.queue, key = { index, entry -> "$index:${entry.mediaId}" }) { index, entry ->
                 val current = index == state.queueIndex
+                val artwork = art[entry.mediaId]
                 Button(
                     onClick = { onSkipTo(index) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).semantics { selected = current },
                     transformation = SurfaceTransformation(spec),
                     colors = if (current) ButtonDefaults.filledTonalButtonColors(contentColor = HavenColors.Ember) else ButtonDefaults.filledTonalButtonColors(),
-                    icon = { Cover(seed = entry.mediaId, title = entry.title, art = art[entry.mediaId], size = 30.dp) },
+                    icon = if (artwork == null) null else {
+                        { Cover(seed = entry.mediaId, title = entry.title, art = artwork, size = 30.dp) }
+                    },
                     secondaryLabel = {
-                        Text(
-                            queueDetail(index, state.queue.size, current, entry.artist),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = HavenColors.Muted,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (current && state.shuffle) {
+                                Icon(
+                                    Glyphs.Shuffle,
+                                    contentDescription = "Shuffle on",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = HavenColors.Ember,
+                                )
+                            }
+                            Text(
+                                queueDetail(index, state.queue.size, current, entry.artist),
+                                maxLines = if (current) 2 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = HavenColors.Muted,
+                            )
+                        }
                     },
                 ) {
-                    Text(entry.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.title.ifBlank { "Untitled" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
