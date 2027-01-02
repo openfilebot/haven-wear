@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import haven.wear.ui.settings.SettingsScreen
 import haven.wear.ui.setup.AddressScreen
 import haven.wear.ui.theme.HavenTheme
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val HOME = "home"
@@ -121,6 +123,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                 composable(Routes.HOME) { backStack ->
                     val volumeState by volumeViewModel.volumeUiState.collectAsStateWithLifecycle()
                     val pagerState = rememberPagerState(initialPage = if (nowPlaying.isEmpty) 1 else 0, pageCount = { 2 })
+                    val scope = rememberCoroutineScope()
                     var handled by rememberSaveable { mutableIntStateOf(0) }
                     LaunchedEffect(resume + showPlayer) {
                         val signal = resume + showPlayer
@@ -147,6 +150,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                                 onShuffle = vm::toggleShuffle,
                                 onRepeat = vm::cycleRepeat,
                                 onQueue = { navController.navigate(Routes.QUEUE) },
+                                onLibrary = { scope.launch { pagerState.scrollToPage(1) } },
                                 chapters = chapters,
                                 onChapters = { navController.navigate(Routes.CHAPTERS) },
                                 modifier = Modifier

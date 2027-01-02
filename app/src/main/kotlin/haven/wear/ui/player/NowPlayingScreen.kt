@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.Icon
@@ -67,10 +68,28 @@ fun NowPlayingScreen(
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
     onQueue: () -> Unit,
+    onLibrary: () -> Unit,
     chapters: List<AudioChapter> = emptyList(),
     onChapters: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    if (state.isEmpty && state.queue.isEmpty() && !state.waitingForOutput &&
+        !state.isBuffering && state.error == null
+    ) {
+        Column(
+            modifier = modifier.fillMaxSize().background(HavenColors.Black),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            Icon(Glyphs.Note, contentDescription = null, tint = HavenColors.Ember, modifier = Modifier.size(24.dp))
+            Text("Not playing", style = MaterialTheme.typography.titleMedium, color = HavenColors.Ink)
+            Button(onClick = onLibrary, modifier = Modifier.fillMaxWidth(0.74f)) {
+                Text("Open library", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            }
+        }
+        return
+    }
+
     var progress by remember { mutableFloatStateOf(0f) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
     var chapterIndex by remember { mutableIntStateOf(-1) }
@@ -166,7 +185,7 @@ private fun MediaText(
         when {
             state.isEmpty -> {
                 Text("Not playing", style = MaterialTheme.typography.titleMedium, color = HavenColors.Ink)
-                Text("Swipe left for Haven Music", style = MaterialTheme.typography.bodySmall, color = HavenColors.Muted)
+                Text("Swipe left for library", style = MaterialTheme.typography.bodySmall, color = HavenColors.Muted)
             }
             state.waitingForOutput -> {
                 Icon(Glyphs.Headphones, contentDescription = null, tint = HavenColors.Ember, modifier = Modifier.size(18.dp))
