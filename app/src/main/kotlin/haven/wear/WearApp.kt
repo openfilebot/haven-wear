@@ -223,7 +223,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     TrackListScreen(
                         title = "Unlocked",
                         subtitle = null,
-                        seed = "unlocked",
+                        seed = null,
                         tracks = unlocked,
                         art = art,
                         currentId = nowPlaying.mediaId,
@@ -285,7 +285,7 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                     TrackListScreen(
                         title = "All Music",
                         subtitle = null,
-                        seed = "songs",
+                        seed = null,
                         tracks = songs,
                         art = art,
                         currentId = nowPlaying.mediaId,

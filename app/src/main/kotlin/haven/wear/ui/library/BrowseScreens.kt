@@ -4,11 +4,9 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,14 +133,15 @@ private fun GroupList(title: String, entries: List<GroupEntry>, onOpen: (String)
 }
 
 /**
- * A collection, an artist, or all songs. Cover and title at top, Play & Shuffle for unlocked
+ * A null seed keeps aggregate lists text-first instead of borrowing one track's cover.
+ * Artist and collection lists retain their cover. Play & Shuffle for unlocked
  * tracks (or a Fund Collection button if none are unlocked yet), then every track in order.
  */
 @Composable
 fun TrackListScreen(
     title: String,
     subtitle: String?,
-    seed: String,
+    seed: String?,
     tracks: List<Track>,
     art: Map<String, Bitmap>,
     currentId: String?,
@@ -159,10 +158,12 @@ fun TrackListScreen(
         TransformingLazyColumn(state = state, contentPadding = padding) {
             item {
                 Column(
-                    Modifier.fillMaxWidth().transformedHeight(this, spec).padding(bottom = 6.dp),
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Cover(seed = seed, title = title, art = tracks.firstNotNullOfOrNull { art[it.id] }, size = 48.dp)
+                    if (seed != null) {
+                        Cover(seed = seed, title = title, art = tracks.firstNotNullOfOrNull { art[it.id] }, size = 48.dp)
+                    }
                     Text(
                         title,
                         style = MaterialTheme.typography.titleMedium,
@@ -171,7 +172,13 @@ fun TrackListScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp, start = 16.dp, end = 16.dp),
                     )
-                    val meta = listOfNotNull(subtitle, "$playableCount of ${tracks.size} unlocked").joinToString(" · ")
+                    val count = when {
+                        tracks.isEmpty() -> "No tracks yet"
+                        seed == null && onFundCollection == null && playableCount == tracks.size ->
+                            if (playableCount == 1) "1 track" else "$playableCount tracks"
+                        else -> "$playableCount of ${tracks.size} unlocked"
+                    }
+                    val meta = listOfNotNull(subtitle, count).joinToString(" · ")
                     Text(
                         meta,
                         style = MaterialTheme.typography.bodySmall,
@@ -183,19 +190,17 @@ fun TrackListScreen(
             if (anyPlayable) {
                 item {
                     Row(
-                        Modifier.fillMaxWidth().transformedHeight(this, spec).padding(bottom = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilledIconButton(onClick = { onPlay(null) }) {
                             Icon(Glyphs.Play, contentDescription = "Play", modifier = Modifier.size(24.dp))
                         }
-                        Spacer(Modifier.width(12.dp))
                         FilledTonalIconButton(onClick = onShuffle) {
                             Icon(Glyphs.Shuffle, contentDescription = "Shuffle", modifier = Modifier.size(22.dp))
                         }
                         if (onFundCollection != null && playableCount < tracks.size) {
-                            Spacer(Modifier.width(12.dp))
                             FilledTonalIconButton(onClick = onFundCollection) {
                                 Icon(Glyphs.Wallet, contentDescription = "Add unlock tokens", modifier = Modifier.size(20.dp))
                             }
