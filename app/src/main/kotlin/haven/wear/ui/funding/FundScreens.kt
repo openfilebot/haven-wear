@@ -156,22 +156,27 @@ fun FundPickerScreen(
                     secondaryLabel = {
                         Column {
                             Text(
+                                text = gate.chainLabel,
+                                color = HavenColors.Ink,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Text(
                                 text = gate.balanceLabel,
                                 color = if (unlockedAll) HavenColors.Mint else HavenColors.Ink,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = gate.unlockLabel,
                                 color = HavenColors.Muted,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     },
                 ) {
                     Text(
-                        text = "${gate.title} · ${gate.chainLabel}",
+                        text = gate.title,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
