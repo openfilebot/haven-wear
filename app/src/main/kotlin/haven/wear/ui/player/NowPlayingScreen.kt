@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -144,7 +142,7 @@ fun NowPlayingScreen(
         },
         buttons = {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -171,7 +169,9 @@ private fun MediaText(
     onRetry: () -> Unit,
 ) {
     // The whole metadata block is a stationary target, even when the title scrolls.
-    val chapterAction = if (onChapters != null && chapterTitle != null &&
+    val mediaAction = if (state.error != null && !state.isEmpty && !state.waitingForOutput) {
+        Modifier.clickable(onClickLabel = "Retry", role = Role.Button, onClick = onRetry)
+    } else if (onChapters != null && chapterTitle != null &&
         !state.isEmpty && !state.waitingForOutput && state.error == null
     ) {
         Modifier.clickable(onClickLabel = "Show chapters", role = Role.Button, onClick = onChapters)
@@ -179,7 +179,7 @@ private fun MediaText(
         Modifier
     }
     Column(
-        Modifier.fillMaxWidth().then(chapterAction).padding(horizontal = 24.dp),
+        Modifier.fillMaxWidth().then(mediaAction).padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when {
@@ -219,16 +219,6 @@ private fun MediaText(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 2.dp),
                 )
-                Box(
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(HavenColors.SurfaceHigh)
-                        .clickable(onClick = onRetry)
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text("Tap to retry", style = MaterialTheme.typography.labelSmall, color = HavenColors.Ember)
-                }
             }
             else -> {
                 Text(
