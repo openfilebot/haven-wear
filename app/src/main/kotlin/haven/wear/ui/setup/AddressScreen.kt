@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.ScrollInfoProvider
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
@@ -63,9 +62,6 @@ fun AddressScreen(
     ScreenScaffold(
         scrollInfoProvider = ScrollInfoProvider(scroll),
         timeText = {},
-        edgeButton = {
-            EdgeButton(onClick = onDone) { Text("Done") }
-        },
     ) { padding ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(
             modifier = Modifier.verticalScroll(scroll).padding(padding).padding(horizontal = 14.dp),
@@ -78,19 +74,24 @@ fun AddressScreen(
                 text = shortAddress(address),
                 style = MaterialTheme.typography.titleSmall,
                 color = HavenColors.Ink,
+                textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = caption,
                 style = MaterialTheme.typography.bodySmall,
                 color = HavenColors.Muted,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "This watch has its own wallet — other wallets' tokens don't count.",
                 style = MaterialTheme.typography.bodySmall,
-                color = HavenColors.Faint,
+                color = HavenColors.Ink,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = onDone) { Text("Done") }
         } }
     }
 }
