@@ -38,11 +38,11 @@ class ResumeTileService : SuspendingTileService() {
         val last = lastPlayed.read()
         val root = if (last == null) {
             column(
-                text("Haven", 16f, WHITE, bold = true),
+                text("Nothing played yet", 16f, WHITE, bold = true, maxLines = 2),
                 spacer(6f),
-                text("Nothing played yet", 13f, MUTED),
+                text("Pick a song to start", 13f, MUTED),
                 spacer(12f),
-                pill("Open", launch(resume = false)),
+                pill("Open music", launch(resume = false)),
             )
         } else {
             column(
@@ -65,6 +65,11 @@ class ResumeTileService : SuspendingTileService() {
         LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
+            .setModifiers(
+                ModifiersBuilders.Modifiers.Builder()
+                    .setPadding(ModifiersBuilders.Padding.Builder().setStart(dp(16f)).setEnd(dp(16f)).build())
+                    .build(),
+            )
             .addContent(
                 LayoutElementBuilders.Column.Builder()
                     .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -77,6 +82,7 @@ class ResumeTileService : SuspendingTileService() {
         LayoutElementBuilders.Text.Builder()
             .setText(value)
             .setMaxLines(maxLines)
+            .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
             .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_CENTER)
             .setFontStyle(
                 LayoutElementBuilders.FontStyle.Builder()
@@ -92,14 +98,14 @@ class ResumeTileService : SuspendingTileService() {
     private fun pill(label: String, onClick: ActionBuilders.Action) =
         LayoutElementBuilders.Box.Builder()
             .setWidth(wrap())
-            .setHeight(dp(44f))
+            .setHeight(dp(48f))
             .setModifiers(
                 ModifiersBuilders.Modifiers.Builder()
                     .setClickable(ModifiersBuilders.Clickable.Builder().setId("resume").setOnClick(onClick).build())
                     .setBackground(
                         ModifiersBuilders.Background.Builder()
                             .setColor(argb(ACCENT))
-                            .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(22f)).build())
+                            .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(24f)).build())
                             .build(),
                     )
                     .setPadding(ModifiersBuilders.Padding.Builder().setStart(dp(22f)).setEnd(dp(22f)).build())
