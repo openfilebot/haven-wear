@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -234,7 +235,6 @@ fun FundScreen(
     ScreenScaffold(
         scrollInfoProvider = ScrollInfoProvider(scroll),
         timeText = {},
-        edgeButton = { EdgeButton(onClick = onDone) { Text("Done") } },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -378,7 +378,9 @@ fun FundScreen(
                         vm.checkFundingNow()
                         vm.refresh()
                     }
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -389,7 +391,8 @@ fun FundScreen(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (checking) "Checking $chainLabel…" else "Check balance now",
+                        text = if (checking) "Checking $chainLabel…" else "Check balance",
+                        textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (checking) HavenColors.Muted else HavenColors.Ink,
                     )
@@ -400,8 +403,8 @@ fun FundScreen(
 
             Text(
                 text = "Send on $chainLabel only.",
-                style = MaterialTheme.typography.bodyExtraSmall,
-                color = HavenColors.Muted,
+                style = MaterialTheme.typography.bodySmall,
+                color = HavenColors.Ink,
                 textAlign = TextAlign.Center,
             )
             if (current != null) {
@@ -413,6 +416,8 @@ fun FundScreen(
                     textAlign = TextAlign.Center,
                 )
             }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = onDone) { Text("Done") }
         }
     }
 }
