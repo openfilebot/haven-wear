@@ -32,7 +32,6 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import haven.wear.library.Library
 import haven.wear.library.Track
-import haven.wear.ui.components.Cover
 import haven.wear.ui.components.Glyphs
 import haven.wear.ui.components.NavRow
 import haven.wear.ui.components.TrackRow
@@ -66,15 +65,6 @@ fun LibraryHome(
     val spec = rememberTransformationSpec()
     ScreenScaffold(scrollState = state) { padding ->
         TransformingLazyColumn(state = state, contentPadding = padding) {
-            item {
-                ListHeader(
-                    modifier = Modifier.transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                ) {
-                    Text("Haven Music")
-                }
-            }
-
             val lib = library
             if (lib == null || (lib.tracks.isEmpty() && refreshing)) {
                 item {
@@ -82,14 +72,36 @@ fun LibraryHome(
                 }
             } else if (lib.tracks.isEmpty()) {
                 item {
-                    EmptyLibrary(
-                        error = lastError,
-                        refreshing = refreshing,
-                        onWallet = onWallet,
-                        onRetry = onRefresh,
-                    )
+                    EmptyLibrary(lastError)
+                }
+                item {
+                    Button(
+                        onClick = onRefresh,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) {
+                        Text("Try again", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    }
+                }
+                item {
+                    Button(
+                        onClick = onWallet,
+                        colors = ButtonDefaults.filledTonalButtonColors(),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) {
+                        Text("Wallet & Tokens", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    }
                 }
             } else {
+                item {
+                    ListHeader(
+                        modifier = Modifier.transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                    ) {
+                        Text("Library")
+                    }
+                }
                 // Live Wallet & Unlock Status Pill — always tells you your balance & unlock count!
                 item {
                     val allOpen = lib.playableCount == lib.tracks.size
@@ -110,7 +122,7 @@ fun LibraryHome(
                         },
                         secondaryLabel = {
                             Text(
-                                text = balanceSummary ?: if (allOpen) "Manage wallet & tokens" else "Tap to check balance or add tokens",
+                                text = balanceSummary ?: if (allOpen) "Wallet & Tokens" else "Check balance",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 color = if (anyOpen) HavenColors.Mint else HavenColors.Ember,
@@ -120,6 +132,7 @@ fun LibraryHome(
                         Text(
                             text = when {
                                 refreshing -> "Syncing (${lib.playableCount}/${lib.tracks.size} open)…"
+                                allOpen && lib.tracks.size == 1 -> "1 unlocked"
                                 allOpen -> "All ${lib.tracks.size} unlocked"
                                 anyOpen -> "${lib.playableCount} of ${lib.tracks.size} unlocked"
                                 else -> "0 of ${lib.tracks.size} unlocked"
@@ -138,7 +151,7 @@ fun LibraryHome(
                             transformation = SurfaceTransformation(spec),
                             icon = { Icon(Glyphs.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp)) },
                         ) {
-                            Text("Shuffle unlocked (${lib.playableCount})")
+                            Text("Shuffle unlocked")
                         }
                     }
                 }
@@ -215,11 +228,13 @@ fun LibraryHome(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                 ) {
-                    FilledTonalIconButton(onClick = onWallet) {
-                        Icon(Glyphs.Wallet, contentDescription = "Wallet & Tokens", modifier = Modifier.size(20.dp))
-                    }
-                    FilledTonalIconButton(onClick = onRefresh, enabled = !refreshing) {
-                        Icon(Glyphs.Refresh, contentDescription = "Refresh", modifier = Modifier.size(20.dp))
+                    if (lib == null || lib.tracks.isNotEmpty() || refreshing) {
+                        FilledTonalIconButton(onClick = onWallet) {
+                            Icon(Glyphs.Wallet, contentDescription = "Wallet & Tokens", modifier = Modifier.size(20.dp))
+                        }
+                        FilledTonalIconButton(onClick = onRefresh, enabled = !refreshing) {
+                            Icon(Glyphs.Refresh, contentDescription = "Refresh", modifier = Modifier.size(20.dp))
+                        }
                     }
                     FilledTonalIconButton(onClick = onSettings) {
                         Icon(Glyphs.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp))
@@ -243,7 +258,7 @@ private fun summarizeHoldings(library: Library): String? {
 @Composable
 private fun LoadingLibraryCard() {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         CircularProgressIndicator(modifier = Modifier.size(28.dp))
@@ -258,45 +273,23 @@ private fun LoadingLibraryCard() {
 }
 
 @Composable
-private fun EmptyLibrary(
-    error: String?,
-    refreshing: Boolean,
-    onWallet: () -> Unit,
-    onRetry: () -> Unit,
-) {
+private fun EmptyLibrary(error: String?) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Cover(seed = "haven", title = "♪", art = null, size = 44.dp)
         Text(
-            text = if (error != null) "Can't reach network" else "No music found yet",
+            text = if (error != null) "Can't connect" else "No music yet",
             style = MaterialTheme.typography.titleSmall,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 10.dp),
         )
         Text(
-            text = error ?: "Check your watch connection or open Wallet & Tokens to inspect balances.",
+            text = error ?: "Check your connection or token balance.",
             style = MaterialTheme.typography.bodySmall,
             color = HavenColors.Muted,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+            modifier = Modifier.padding(top = 4.dp),
         )
-        Button(
-            onClick = onRetry,
-            enabled = !refreshing,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (refreshing) "Checking…" else "Try again")
-        }
-        Spacer(Modifier.height(6.dp))
-        Button(
-            onClick = onWallet,
-            colors = ButtonDefaults.filledTonalButtonColors(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Wallet & Tokens")
-        }
     }
 }
 
