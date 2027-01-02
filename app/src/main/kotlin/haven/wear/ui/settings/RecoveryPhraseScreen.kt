@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -164,13 +165,18 @@ private fun Words(words: List<String>, onDone: () -> Unit) {
             item { ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) { Text("Write these down") } }
             itemsIndexed(words) { index, word ->
                 Row(
-                    Modifier.fillMaxWidth().transformedHeight(this, spec).padding(vertical = 4.dp, horizontal = 24.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec)
+                        .semantics(mergeDescendants = true) {}
+                        .padding(horizontal = 20.dp)
+                        .padding(top = if (index > 0 && index % 4 == 0) 12.dp else 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         "${index + 1}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = HavenColors.Faint,
+                        color = HavenColors.Muted,
                         modifier = Modifier.width(28.dp),
                         textAlign = TextAlign.End,
                     )
