@@ -2,8 +2,9 @@ package haven.wear
 
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,22 +13,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavHostState
@@ -372,9 +379,11 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
                             onDone = { navController.popBackStack() },
                         )
                     } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        FundingLookupScreen(
+                            loading = fundableLoading,
+                            onRetry = vm::refreshFundable,
+                            onBack = { navController.popBackStack() },
+                        )
                     }
                 }
 
@@ -384,6 +393,31 @@ fun WearApp(navController: NavHostController, resumeRequests: StateFlow<Int>) {
 
                 composable(Routes.RECOVERY) {
                     RecoveryPhraseScreen(loadWords = vm::recoveryWords, onDone = { navController.popBackStack() })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FundingLookupScreen(loading: Boolean, onRetry: () -> Unit, onBack: () -> Unit) {
+    val state = rememberTransformingLazyColumnState()
+    ScreenScaffold(
+        scrollState = state,
+        edgeButton = { EdgeButton(onClick = onBack) { Text("Back") } },
+    ) { padding ->
+        TransformingLazyColumn(state = state, contentPadding = padding) {
+            item {
+                Text(
+                    if (loading) "Checking token details…" else "Token details unavailable",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            item {
+                Button(onClick = onRetry, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (loading) "Checking…" else "Try again", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 }
             }
         }
