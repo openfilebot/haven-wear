@@ -112,30 +112,14 @@ fun FundPickerScreen(
                 }
             }
 
-            if (gates.isEmpty() && loading) {
-                item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Reading tokens & balances…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = HavenColors.Muted,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            } else if (gates.isEmpty()) {
+            if (gates.isEmpty()) {
                 item {
                     Text(
-                        "No token-gated music found yet.\nTap Refresh below to check Arkiv.",
+                        if (loading) "Reading tokens & balances…" else "No token-gated music found yet.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = HavenColors.Muted,
+                        color = HavenColors.Ink,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -194,7 +178,13 @@ fun FundPickerScreen(
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = { Icon(Glyphs.Refresh, contentDescription = null, modifier = Modifier.size(18.dp), tint = HavenColors.Muted) },
                 ) {
-                    Text(if (loading) "Refreshing…" else "Refresh balances")
+                    Text(
+                        when {
+                            loading -> "Refreshing…"
+                            gates.isEmpty() -> "Check Arkiv"
+                            else -> "Refresh balances"
+                        },
+                    )
                 }
             }
         }
