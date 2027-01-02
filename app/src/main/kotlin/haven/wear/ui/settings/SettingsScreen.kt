@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -59,9 +64,9 @@ fun SettingsScreen(
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = { Icon(Glyphs.Wallet, contentDescription = null, modifier = Modifier.size(18.dp), tint = HavenColors.Ember) },
-                    secondaryLabel = { Text("Balances & token QR", color = HavenColors.Muted) },
+                    secondaryLabel = { Text("Balances & QR", color = HavenColors.Muted) },
                 ) {
-                    Text("Wallet & unlock tokens")
+                    Text("Unlock tokens")
                 }
             }
             item {
@@ -71,15 +76,18 @@ fun SettingsScreen(
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = { Icon(Glyphs.Qr, contentDescription = null, modifier = Modifier.size(18.dp), tint = HavenColors.Muted) },
-                    secondaryLabel = { Text(address?.let(::shortAddress) ?: "…", color = HavenColors.Muted) },
+                    secondaryLabel = { Text(address?.let(::shortAddress) ?: "Loading…", color = HavenColors.Muted) },
                 ) {
-                    Text("Watch address QR")
+                    Text("Address QR")
                 }
             }
             item {
                 Button(
                     onClick = onToggleSpeaker,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).semantics {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(allowWatchSpeaker)
+                    },
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = {
@@ -103,7 +111,10 @@ fun SettingsScreen(
             item {
                 Button(
                     onClick = onToggleTestnets,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).semantics {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(includeTestnets)
+                    },
                     transformation = SurfaceTransformation(spec),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     secondaryLabel = {
@@ -141,9 +152,9 @@ fun SettingsScreen(
             }
             item {
                 Text(
-                    "Haven ${BuildConfig.VERSION_NAME}\nMusic streams and caches automatically on this watch.",
+                    "Version ${BuildConfig.VERSION_NAME}\nMusic streams and caches automatically on this watch.",
                     style = MaterialTheme.typography.bodyExtraSmall,
-                    color = HavenColors.Faint,
+                    color = HavenColors.Muted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 )
