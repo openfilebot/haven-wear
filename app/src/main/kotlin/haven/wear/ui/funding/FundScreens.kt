@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -209,7 +210,6 @@ fun FundPickerScreen(
  *   EIP-681 prefilled transfer QR and a plain `0x…` wallet address QR (for faucets & exchanges).
  * - Celebrates newly arrived deposits inline while keeping your balance and controls visible.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FundScreen(
     fundable: FundableGate,
@@ -273,8 +273,8 @@ fun FundScreen(
             // Tier picker when a token has multiple unlock tiers (e.g. 0.01 USDC for 6, 1 USDC for all 16)
             if (fundable.tiers.size > 1 && reading != null) {
                 Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                Column(
+                    modifier = Modifier.selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     fundable.tiers.forEach { tier ->
@@ -296,18 +296,34 @@ fun FundScreen(
                             met -> HavenColors.Mint
                             else -> HavenColors.Muted
                         }
-                        Box(
+                        Column(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(chipBg)
                                 .border(1.dp, chipBorder, RoundedCornerShape(12.dp))
-                                .clickable { selectedThreshold = tier.threshold }
+                                .selectable(active, role = Role.RadioButton) { selectedThreshold = tier.threshold }
+                                .heightIn(min = 48.dp)
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text = "$amountLabel (${tier.cumulativeTracks})",
+                                text = "$amountLabel $symbol",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = chipText,
+                                textAlign = TextAlign.Center,
+                            )
+                            val count = if (tier.cumulativeTracks == 1) "1 track" else "${tier.cumulativeTracks} tracks"
+                            Text(
+                                text = when {
+                                    active -> "Selected · $count"
+                                    met -> "Met · $count"
+                                    else -> count
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HavenColors.Ink,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
