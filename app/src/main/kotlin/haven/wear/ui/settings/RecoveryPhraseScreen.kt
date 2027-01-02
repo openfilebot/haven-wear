@@ -39,6 +39,7 @@ import androidx.wear.compose.foundation.ScrollInfoProvider
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -103,29 +104,52 @@ private fun Intro(lockMissing: Boolean, onShow: () -> Unit, onSetLock: () -> Uni
     ScreenScaffold(
         scrollInfoProvider = ScrollInfoProvider(scroll),
         timeText = {},
-        edgeButton = {
-            if (lockMissing) EdgeButton(onClick = onSetLock) { Text("Set screen lock") }
-            else EdgeButton(onClick = onShow) { Text("Show") }
-        },
     ) { padding ->
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(
-            Modifier.verticalScroll(scroll).padding(padding).padding(horizontal = 22.dp),
+            Modifier.verticalScroll(scroll).padding(padding).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(Glyphs.Lock, contentDescription = null, tint = HavenColors.Ember, modifier = Modifier.size(22.dp))
-            Text("Recovery phrase", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+            if (lockMissing) {
+                Icon(Glyphs.Lock, contentDescription = null, tint = HavenColors.Ember, modifier = Modifier.size(22.dp))
+            }
+            Text(
+                "Recovery phrase",
+                style = MaterialTheme.typography.titleSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = if (lockMissing) 6.dp else 0.dp),
+            )
             Text(
                 if (lockMissing) {
                     "Set a screen lock on this watch first. It protects these words."
                 } else {
-                    "12 words that restore this watch's wallet in any Ethereum wallet. Anyone who sees them can take what it holds."
+                    "12 words that restore this watch's wallet in any Ethereum wallet."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = HavenColors.Muted,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 4.dp),
             )
+            if (!lockMissing) {
+                Text(
+                    "Anyone who sees them can take what it holds.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HavenColors.Ink,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            Button(
+                onClick = if (lockMissing) onSetLock else onShow,
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                Text(
+                    if (lockMissing) "Set screen lock" else "Show phrase",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         } }
     }
 }
