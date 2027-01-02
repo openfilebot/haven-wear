@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.ScrollInfoProvider
+import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.MaterialTheme
@@ -39,6 +41,25 @@ fun AddressScreen(
     caption: String = "Scan with your phone wallet, then send the gating token here.",
 ) {
     val scroll = rememberScrollState()
+    if (address == null) {
+        ScreenScaffold(scrollInfoProvider = ScrollInfoProvider(scroll), timeText = {}) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                Text(
+                    text = "Loading watch address…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = HavenColors.Ink,
+                    textAlign = TextAlign.Center,
+                )
+                Button(onClick = onDone) { Text("Back") }
+            }
+        }
+        return
+    }
     ScreenScaffold(
         scrollInfoProvider = ScrollInfoProvider(scroll),
         timeText = {},
@@ -51,10 +72,6 @@ fun AddressScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            if (address == null) {
-                CircularProgressIndicator()
-                return@Column
-            }
             QrCode(text = address, size = 104.dp, description = "Watch address QR code")
             Spacer(Modifier.height(6.dp))
             Text(
