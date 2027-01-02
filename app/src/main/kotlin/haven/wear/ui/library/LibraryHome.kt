@@ -26,6 +26,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
@@ -63,7 +64,10 @@ fun LibraryHome(
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    ScreenScaffold(scrollState = state) { padding ->
+    ScreenScaffold(
+        scrollState = state,
+        timeText = { if (!state.canScrollBackward) TimeText() },
+    ) { padding ->
         TransformingLazyColumn(state = state, contentPadding = padding) {
             val lib = library
             if (lib == null || (lib.tracks.isEmpty() && refreshing)) {
