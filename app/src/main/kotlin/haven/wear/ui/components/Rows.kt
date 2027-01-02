@@ -66,7 +66,7 @@ fun TransformingLazyColumnItemScope.TrackRow(
         secondaryLabel = {
             Text(
                 text = accessLine(track) ?: openSubtitle(track),
-                maxLines = 1,
+                maxLines = if (locked) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 color = when {
                     isCurrent -> HavenColors.Ember
@@ -121,7 +121,7 @@ fun accessLine(track: Track): String? = when (val a = track.access) {
     is Access.NeedsMore -> {
         val sym = a.symbol ?: "tokens"
         if (a.held.signum() > 0 && a.shortfall.signum() > 0) {
-            "Need ${a.shortfall.pretty()} more $sym (${a.required.pretty()})"
+            "${a.shortfall.pretty()} $sym short\n${a.required.pretty()} required"
         } else {
             "Hold ${a.required.pretty()} $sym"
         }
